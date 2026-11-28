@@ -17,9 +17,9 @@ JOB_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "download_
 SESSION_REFRESH_SCRIPT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "session_refresh.py"
 )
-SESSION_REFRESH_INTERVAL = int(os.environ.get("SESSION_REFRESH_INTERVAL", "3600"))
-# 1h default: retry a failed refresh before the ~5h expiry. The env override
-# lets a deployment hand refresh ownership to another machine.
+SESSION_REFRESH_INTERVAL = int(os.environ.get("SESSION_REFRESH_INTERVAL", "1800"))
+# 30 min default: several retry chances before the ~5h expiry. The env
+# override lets a deployment hand refresh ownership to another machine.
 
 
 def esc(value) -> str:
@@ -154,9 +154,21 @@ def silence_spotiflac_loggers() -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+def data_dir() -> Path:
+    """SpotiFLAC/application data directory (persisted volume in Docker)."""
+    raw = os.environ.get("SPOTIFLAC_DATA_DIR", "").strip()
+    return Path(raw).expanduser() if raw else Path(os.path.expanduser("~/.spotiflac"))
+
+
 def setup_logger(log_path: str | Path | None = None) -> logging.Logger:
     if log_path is None:
-        log_path = Path(__file__).parent / "spoty_loop.log"
+        # Keep the bot/worker log on the mounted data volume so session
+        # refresh errors survive a container update.
+        log_path = data_dir() / "spoty_loop.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            log_path = Path(__file__).parent / "spoty_loop.log"
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",

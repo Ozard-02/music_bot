@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from config import first_allowed_user_id, load_env, setup_logger
+from config import data_dir, first_allowed_user_id, load_env, setup_logger
 from deezer_search import DeezerError, search as deezer_search
 from queue_manager import QueueManager
 from spotify_credentials import (
@@ -900,7 +900,7 @@ def start_api_thread(
 
 def main() -> int:
     load_env(ROOT / ".env")
-    logger = setup_logger(ROOT / "api.log")
+    logger = setup_logger(data_dir() / "api.log")
     runtime = build_runtime(logger)
     if runtime is None:
         return 1

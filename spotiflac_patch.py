@@ -10,7 +10,8 @@ What remains is the subset that still matters for a headless bot:
 * skip the GitHub "latest version" call at import time;
 * silence console/tqdm output and interactive prompts;
 * no-op MusicBrainz tags (Navidrome album grouping gets unstable IDs);
-* keep the shared ProgressManager out of the way of our own event loops.
+* keep the shared ProgressManager out of the way of our own event loops;
+* serialize SignedSessionClient refreshes across processes.
 
 Importing this module applies everything once.  `download_job.py` imports it
 before importing downloader/SpotiFLAC for exactly that side effect.
@@ -174,6 +175,102 @@ def disable_progress_manager() -> None:
         _mod.uninstall_console_interception = lambda *a, **kw: None
 
 
+def _patch_session_lock() -> None:
+    """Serialize SignedSessionClient._refresh across processes.
+
+    The gateway rotates the session secret on refresh.  The keeper
+    (session_refresh.py) and every download subprocess create their own
+    SignedSessionClient; without a cross-process lock two refreshes race, the
+    loser gets 401, and the shared session file can be left stale.  The wrapper
+    re-reads the file after taking the lock and skips if another process has
+    already extended the expiry.
+    """
+    try:
+        from SpotiFLAC.core import signed_session_mobile as ssm
+        import fcntl
+    except ImportError:
+        return
+
+    cls = getattr(ssm, "SignedSessionClient", None)
+    if cls is None or getattr(cls, "_spoty_loop_session_lock", False):
+        return
+    cls._spoty_loop_session_lock = True
+
+    import asyncio
+    import json
+    import os
+    from datetime import datetime, timezone
+
+    def _lock_path(client):
+        return client._path.with_name(client._path.name + ".refresh.lock")
+
+    def _acquire(path):
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except Exception:
+            os.close(fd)
+            raise
+        return fd
+
+    def _release(fd):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def _parse(value):
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+    def _due(client) -> bool:
+        now = datetime.now(timezone.utc)
+        refresh_at = _parse(getattr(client, "refresh_after", None))
+        if refresh_at:
+            return now >= refresh_at
+        expires_at = _parse(getattr(client, "expires_at", None))
+        if not expires_at:
+            return False
+        skew = float(getattr(client, "refresh_skew_seconds", 3600))
+        return (expires_at - now).total_seconds() <= skew
+
+    def _reload(client) -> None:
+        try:
+            data = json.loads(client._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for field in (
+            "install_id",
+            "session_id",
+            "session_secret",
+            "expires_at",
+            "refresh_after",
+            "capabilities",
+        ):
+            if field in data:
+                setattr(client, field, data[field])
+
+    original = cls._refresh
+
+    async def _refresh_locked(self, *args, **kwargs):
+        fd = await asyncio.to_thread(_acquire, _lock_path(self))
+        try:
+            _reload(self)
+            forced = bool(getattr(self, "_spoty_loop_force_refresh", False))
+            if not forced and not _due(self):
+                return
+            return await original(self, *args, **kwargs)
+        finally:
+            await asyncio.to_thread(_release, fd)
+
+    cls._refresh = _refresh_locked
+
+
 def reset_progress_manager() -> None:
     """Detach ProgressManager's class-level state before a new event loop."""
     try:
@@ -188,3 +285,4 @@ _skip_github_version_check()
 install_console_silencing()
 _patch_musicbrainz()
 disable_progress_manager()
+_patch_session_lock()

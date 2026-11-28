@@ -28,6 +28,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Installs the cross-process refresh lock (and the usual console/MB patches)
+# before client_from_manifest() creates a SignedSessionClient below.
+import spotiflac_patch  # noqa: F401
+
 logging.basicConfig(
     level=logging.INFO,
     stream=sys.stderr,
@@ -70,6 +74,9 @@ async def _refresh_with_retry(client, attempts: int = 3) -> tuple[bool, str]:
     last_error = ""
     for attempt in range(attempts):
         try:
+            # --force and the normal due path both need the cross-process
+            # wrapper to actually call the endpoint, not just re-check.
+            setattr(client, "_spoty_loop_force_refresh", True)
             await client._refresh()
         except Exception as exc:  # noqa: BLE001 - report after the retries
             last_error = f"{type(exc).__name__}: {exc}"
@@ -82,6 +89,10 @@ async def _refresh_with_retry(client, attempts: int = 3) -> tuple[bool, str]:
             last_error = last_error or "refresh did not extend the expiry"
         if attempt + 1 < attempts:
             await asyncio.sleep(2 * (attempt + 1))
+    try:
+        setattr(client, "_spoty_loop_force_refresh", False)
+    except Exception:
+        pass
     return False, last_error
 
 
@@ -177,8 +188,10 @@ async def main_async(args) -> int:
         "required_failed": [item["name"] for item in failed],
         "results": results,
     }
-    # Persist the last check for troubleshooting. No session secrets or full
-    # URLs are written; only states, expiry timestamps and error messages.
+    # Persist the check for troubleshooting. No session secrets or full URLs
+    # are written; only states, expiry timestamps and error messages. Keep a
+    # rolling JSONL history because the old single-file status was overwritten
+    # by the next check, destroying the exact refresh error.
     status = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         **summary,
@@ -187,6 +200,17 @@ async def main_async(args) -> int:
         status_path = root / "session_status.json"
         status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
         os.chmod(status_path, 0o644)
+
+        history_path = root / "session_status.jsonl"
+        with open(history_path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(status, separators=(",", ":")) + "\n")
+        os.chmod(history_path, 0o644)
+        if history_path.stat().st_size > 256 * 1024:
+            lines = history_path.read_text(encoding="utf-8").splitlines()[-400:]
+            tmp_path = history_path.with_suffix(".tmp")
+            tmp_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            os.chmod(tmp_path, 0o644)
+            os.replace(tmp_path, history_path)
     except OSError as exc:
         log.warning("Cannot write session status: %s", exc)
 
