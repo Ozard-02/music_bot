@@ -15,7 +15,7 @@ docker compose logs -f music-bot
   (`~/Music`, `~/.spotiflac`) — downloads survive container rebuilds.
 - Downloads go through SpotiFLAC's JS extensions, which need Node.js (baked
   into the image) and a signed `zarz-v2` session. Sessions live in
-  `~/.spotiflac/signed_sessions/`; the bot refreshes them every hour. The first
+  `~/.spotiflac/signed_sessions/`; the bot refreshes them every 30 minutes. The first
   session must be created on a machine with a browser:
   `python scripts/seed_sessions.py --data-dir ~/.spotiflac`, then copy the
   `zarz-v2-*.json` files to the server's volume (mode 0600). The bot itself
@@ -37,7 +37,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.3`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.4`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -45,7 +45,7 @@ docker-compose -f docker-compose.truenas.yml up -d
   via `TRUENAS_POOL`.
 - After the first deploy, seed the sessions once (from a machine with a
   browser) and copy them to `/mnt/pool/VM/spotiflac/signed_sessions/`. The
-  worker refreshes them every hour, so later image rebuilds need no manual
+  worker refreshes them every 30 minutes, so later image rebuilds need no manual
   session work as long as the volume is kept and the container is not stopped
   for longer than the session lifetime.
 
@@ -79,6 +79,11 @@ do not rely on a runtime extension update.
 After that, `session_refresh.py` keeps the sessions alive and a plain
 `docker compose -f docker-compose.truenas.yml pull && up -d` is enough for
 later image builds.
+
+Session checks and their errors are kept in
+`~/.spotiflac/session_status.jsonl` (last check also in `session_status.json`);
+the bot/worker log is `~/.spotiflac/spoty_loop.log`.  They are on the volume,
+survive container updates and contain no session secrets.
 - One container with `RUN_API=1`: the API runs in a daemon thread inside the
   bot process, so it shares the same `queue.db` and mounts. The standalone
   `python api.py` service remains supported if you prefer two processes.
@@ -93,15 +98,15 @@ later image builds.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.3`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.4`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.3
-git push origin v1.2.3
-# docker-compose.truenas.yml already defaults to :1.2.3
+git tag v1.2.4
+git push origin v1.2.4
+# docker-compose.truenas.yml already defaults to :1.2.4
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC

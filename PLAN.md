@@ -321,3 +321,15 @@ the native providers entirely: every download now goes through a JS extension.
       refresh without changing code.
 - [x] Used to determine whether the NAS can refresh a session created on the
       workstation.
+
+## Phase 19 — 1.2.4 refresh hardening (2026-11-28)
+
+- [x] Cross-process `flock` around `SignedSessionClient._refresh`; re-read the
+      session under the lock and skip if another process already refreshed.
+- [x] Keep a JSONL history of every session check; the single status file was
+      overwriting the exact refresh error.
+- [x] Persist `spoty_loop.log`/`api.log` on `~/.spotiflac` so errors survive
+      container updates.
+- [x] Keeper checks every 30 minutes (was 1h) and retries each due refresh 3x.
+- [x] Verified two concurrent `--force` refreshes: both active, no 401.
+- [x] Tests: 496 passed.

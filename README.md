@@ -92,6 +92,8 @@ needed):
 /spotify clear                                # back to anonymous
 ```
 
+- Checks are appended to `~/.spotiflac/session_status.jsonl`; the app log
+  is `~/.spotiflac/spoty_loop.log` (both survive container updates).
 - The bot writes `~/.spotiflac/spotify.json` (mode 0600) and deletes the
   command message that contained the secret, when Telegram allows it.
 - The API re-reads the file on the next search: no restart needed.
@@ -111,7 +113,7 @@ python scripts/seed_sessions.py --data-dir ~/.spotiflac
 # copy ~/.spotiflac/signed_sessions/zarz-v2-*.json to the server's volume
 ```
 
-The worker refreshes the sessions every hour from `session_refresh.py`
+The worker checks/refreshes the sessions every 30 minutes from `session_refresh.py`
 (no browser); if a session is missing/expired it sends a Telegram warning.
 Sessions are per installation/extension version, so an extension update may
 require a fresh seed.
