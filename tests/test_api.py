@@ -253,6 +253,69 @@ def test_search_spotify_blocked(api):
     assert body["error"] == "spotify_blocked"
 
 
+def test_artist_route_returns_discography(api, monkeypatch):
+    import api as api_module
+
+    def fake_artist(artist_id: str, limit: int, timeout: int) -> dict:
+        assert (artist_id, limit, timeout) == ("27", 5, 15)
+        return {
+            "artist": {"id": "27", "name": "Daft Punk", "nbAlbum": 1, "nbFan": 2},
+            "albums": [
+                {
+                    "id": "302127",
+                    "name": "Discovery",
+                    "artists": "Daft Punk",
+                    "releaseDate": "2001-03-12",
+                    "nbTracks": 14,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(api_module, "deezer_artist_detail", fake_artist)
+    status, _, body = api["client"].json("GET", "/api/artist/27?limit=5")
+    assert status == 200
+    assert body["artist"]["name"] == "Daft Punk"
+    assert body["albums"][0]["id"] == "302127"
+    assert body["albums"][0]["nbTracks"] == 14
+
+
+def test_album_route_returns_ordered_tracks(api, monkeypatch):
+    import api as api_module
+
+    def fake_album(album_id: str, limit: int, timeout: int) -> dict:
+        assert (album_id, limit, timeout) == ("302127", 500, 15)
+        return {
+            "album": {"id": "302127", "name": "Discovery", "artists": "Daft Punk"},
+            "tracks": [
+                {
+                    "id": "1",
+                    "title": "One More Time",
+                    "artists": "Daft Punk",
+                    "album": "Discovery",
+                    "trackPosition": 1,
+                    "diskNumber": 1,
+                    "durationMs": 320000,
+                    "url": "https://www.deezer.com/track/1",
+                },
+                {
+                    "id": "2",
+                    "title": "Aerodynamic",
+                    "artists": "Daft Punk",
+                    "album": "Discovery",
+                    "trackPosition": 2,
+                    "diskNumber": 1,
+                    "durationMs": 200000,
+                    "url": "https://www.deezer.com/track/2",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(api_module, "deezer_album_detail", fake_album)
+    status, _, body = api["client"].json("GET", "/api/album/302127")
+    assert status == 200
+    assert [track["id"] for track in body["tracks"]] == ["1", "2"]
+
+
 # ---------------------------------------------------------------------------
 # Queue
 # ---------------------------------------------------------------------------

@@ -145,7 +145,9 @@ legacy Spotify path and its tests.
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
 | `GET /api/health` | Bearer | Connectivity/token check |
-| `GET /api/search?q=...&limit=20` | Bearer | Deezer tracks/albums/playlists |
+| `GET /api/search?q=...&limit=20` | Bearer | Deezer tracks/albums/playlists/artists |
+| `GET /api/artist/{id}?limit=100` | Bearer | Artist metadata + album discography |
+| `GET /api/album/{id}?limit=1000` | Bearer | Album metadata + ordered tracks |
 | `POST /api/queue` | Bearer | Queue canonical Deezer links (Spotify still accepted) |
 | `GET /api/cover?u=...` | none | Deezer/Spotify CDN image proxy (allowlist) |
 

@@ -10,6 +10,8 @@ Endpoints (all but covers require `Authorization: Bearer $API_TOKEN`):
 
     GET  /api/health
     GET  /api/search?q=...&limit=20
+    GET  /api/artist/{id}?limit=100
+    GET  /api/album/{id}?limit=1000
     POST /api/queue        {"urls": ["https://www.deezer.com/track/..."]}
     GET  /api/cover?u=...  (Deezer/Spotify CDN allowlist, no auth)
 
@@ -37,7 +39,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 from config import data_dir, first_allowed_user_id, load_env, setup_logger
-from deezer_search import DeezerError, search as deezer_search
+from deezer_search import (
+    DeezerError,
+    album_detail as deezer_album_detail,
+    artist_detail as deezer_artist_detail,
+    search as deezer_search,
+)
 from queue_manager import QueueManager
 from spotify_credentials import (
     CredentialsError,
@@ -445,6 +452,7 @@ class ApiApp:
     cors_origins: tuple[str, ...] = ()
     queue_user: int | None = None
     version: str = "dev"
+    browse_timeout: int = 15
     logger: logging.Logger = field(default_factory=lambda: logging.getLogger("spoty_loop.api"))
 
     # -- search ---------------------------------------------------------
@@ -459,6 +467,10 @@ class ApiApp:
                     "title": item.get("title", ""),
                     "artists": item.get("artists", ""),
                     "album": item.get("album", ""),
+                    "albumId": item.get("albumId", ""),
+                    "artistId": item.get("artistId", ""),
+                    "trackPosition": int(item.get("trackPosition") or 0),
+                    "diskNumber": int(item.get("diskNumber") or 1),
                     "durationMs": int(item.get("durationMs") or 0),
                     "url": item.get("url", ""),
                     "coverUrl": self._public_cover(item.get("cover", "")),
@@ -472,7 +484,10 @@ class ApiApp:
                     "id": item.get("id", ""),
                     "name": item.get("name", ""),
                     "artists": item.get("artists", ""),
+                    "artistId": item.get("artistId", ""),
                     "releaseDate": item.get("releaseDate", ""),
+                    "recordType": item.get("recordType", ""),
+                    "nbTracks": int(item.get("nbTracks") or 0),
                     "url": item.get("url", ""),
                     "coverUrl": self._public_cover(item.get("cover", "")),
                 }
@@ -487,6 +502,80 @@ class ApiApp:
                     "coverUrl": self._public_cover(item.get("cover", "")),
                 }
                 for item in raw.get("playlists", [])
+            ],
+            "artists": [
+                {
+                    "id": item.get("id", ""),
+                    "name": item.get("name", ""),
+                    "nbAlbum": int(item.get("nbAlbum") or 0),
+                    "nbFan": int(item.get("nbFan") or 0),
+                    "url": item.get("url", ""),
+                    "pictureUrl": self._public_cover(item.get("picture", "")),
+                }
+                for item in raw.get("artists", [])
+            ],
+        }
+
+    def artist_results(self, artist_id: str, limit: int) -> dict:
+        raw = deezer_artist_detail(artist_id, limit, self.browse_timeout)
+        artist = raw.get("artist") or {}
+        return {
+            "artist": {
+                "id": artist.get("id", ""),
+                "name": artist.get("name", ""),
+                "nbAlbum": int(artist.get("nbAlbum") or 0),
+                "nbFan": int(artist.get("nbFan") or 0),
+                "url": artist.get("url", ""),
+                "pictureUrl": self._public_cover(artist.get("picture", "")),
+            },
+            "albums": [
+                {
+                    "id": item.get("id", ""),
+                    "name": item.get("name", ""),
+                    "artists": item.get("artists", ""),
+                    "artistId": item.get("artistId", ""),
+                    "releaseDate": item.get("releaseDate", ""),
+                    "recordType": item.get("recordType", ""),
+                    "nbTracks": int(item.get("nbTracks") or 0),
+                    "url": item.get("url", ""),
+                    "coverUrl": self._public_cover(item.get("cover", "")),
+                }
+                for item in raw.get("albums", [])
+            ],
+        }
+
+    def album_results(self, album_id: str, limit: int) -> dict:
+        raw = deezer_album_detail(album_id, limit, self.browse_timeout)
+        album = raw.get("album") or {}
+        return {
+            "album": {
+                "id": album.get("id", ""),
+                "name": album.get("name", ""),
+                "artists": album.get("artists", ""),
+                "artistId": album.get("artistId", ""),
+                "releaseDate": album.get("releaseDate", ""),
+                "recordType": album.get("recordType", ""),
+                "nbTracks": int(album.get("nbTracks") or 0),
+                "url": album.get("url", ""),
+                "coverUrl": self._public_cover(album.get("cover", "")),
+            },
+            "tracks": [
+                {
+                    "id": item.get("id", ""),
+                    "title": item.get("title", ""),
+                    "artists": item.get("artists", ""),
+                    "album": item.get("album", ""),
+                    "albumId": item.get("albumId", ""),
+                    "artistId": item.get("artistId", ""),
+                    "trackPosition": int(item.get("trackPosition") or 0),
+                    "diskNumber": int(item.get("diskNumber") or 1),
+                    "durationMs": int(item.get("durationMs") or 0),
+                    "url": item.get("url", ""),
+                    "coverUrl": self._public_cover(item.get("cover", "")),
+                    "explicit": bool(item.get("explicit")),
+                    "isrc": item.get("isrc", ""),
+                }
+                for item in raw.get("tracks", [])
             ],
         }
 
@@ -645,6 +734,38 @@ class ApiHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            artist_match = re.fullmatch(r"/api/artist/([0-9]+)", parsed.path)
+            if artist_match:
+                self._require_auth()
+                if method != "GET":
+                    raise ApiError(405, "method_not_allowed", "Use GET")
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                limit = _parse_int(
+                    (params.get("limit") or [None])[0], 100, 1, 100
+                )
+                self._send_json(
+                    200,
+                    self.app.artist_results(artist_match.group(1), limit),
+                    origin,
+                )
+                return
+
+            album_match = re.fullmatch(r"/api/album/([0-9]+)", parsed.path)
+            if album_match:
+                self._require_auth()
+                if method != "GET":
+                    raise ApiError(405, "method_not_allowed", "Use GET")
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                limit = _parse_int(
+                    (params.get("limit") or [None])[0], 500, 1, 1000
+                )
+                self._send_json(
+                    200,
+                    self.app.album_results(album_match.group(1), limit),
+                    origin,
+                )
+                return
+
             if parsed.path == "/api/queue":
                 self._require_auth()
                 if method != "POST":
@@ -669,6 +790,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                 {"error": exc.code, "message": exc.message},
                 origin,
                 extra_headers=exc.headers,
+            )
+        except DeezerError as exc:
+            self._send_json(
+                503,
+                {"error": "deezer_error", "message": str(exc)},
+                origin,
             )
         except SearchError as exc:
             headers = (
@@ -862,6 +989,7 @@ def build_runtime(
         cors_origins=origins,
         queue_user=_queue_user(),
         version=os.environ.get("BUILD_COMMIT", "dev"),
+        browse_timeout=timeout,
         logger=logger,
     )
     return ApiRuntime(

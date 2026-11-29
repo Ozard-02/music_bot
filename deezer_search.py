@@ -98,6 +98,10 @@ def _track(item: object) -> dict | None:
         "title": str(item.get("title") or ""),
         "artists": str(artist.get("name") or ""),
         "album": str(album.get("title") or ""),
+        "albumId": str(album.get("id") or ""),
+        "artistId": str(artist.get("id") or ""),
+        "trackPosition": int(item.get("track_position") or 0),
+        "diskNumber": int(item.get("disk_number") or 1),
         "durationMs": _duration_ms(item),
         "url": f"https://www.deezer.com/track/{item['id']}",
         # List rows are ~48-56 px. 250-500 px is plenty and much cheaper than
@@ -116,7 +120,10 @@ def _album(item: object) -> dict | None:
         "id": str(item["id"]),
         "name": str(item.get("title") or ""),
         "artists": str(artist.get("name") or ""),
+        "artistId": str(artist.get("id") or ""),
         "releaseDate": str(item.get("release_date") or ""),
+        "recordType": str(item.get("record_type") or ""),
+        "nbTracks": int(item.get("nb_tracks") or 0),
         "url": f"https://www.deezer.com/album/{item['id']}",
         "cover": _cover(item, "cover_medium", "cover_big", "cover_xl"),
     }
@@ -135,6 +142,19 @@ def _playlist(item: object) -> dict | None:
         "releaseDate": str(item.get("creation_date") or ""),
         "url": f"https://www.deezer.com/playlist/{item['id']}",
         "cover": _cover(item, "picture_medium", "picture_big", "picture_xl"),
+    }
+
+
+def _artist(item: object) -> dict | None:
+    if not isinstance(item, dict) or not item.get("id"):
+        return None
+    return {
+        "id": str(item["id"]),
+        "name": str(item.get("name") or ""),
+        "nbAlbum": int(item.get("nb_album") or 0),
+        "nbFan": int(item.get("nb_fan") or 0),
+        "url": f"https://www.deezer.com/artist/{item['id']}",
+        "picture": _cover(item, "picture_medium", "picture_big", "picture_xl"),
     }
 
 
@@ -171,11 +191,12 @@ def search(
         ("tracks", f"/search?{common}"),
         ("albums", f"/search/album?{common}"),
         ("playlists", f"/search/playlist?{common}"),
+        ("artists", f"/search/artist?{common}"),
     )
 
     results: dict[str, dict] = {}
     errors: list[BaseException] = []
-    executor = ThreadPoolExecutor(max_workers=3)
+    executor = ThreadPoolExecutor(max_workers=4)
     futures = {executor.submit(getter, path): kind for kind, path in endpoints}
     try:
         for future in as_completed(futures, timeout=deadline):
@@ -198,4 +219,86 @@ def search(
         "tracks": _items(results.get("tracks", {}), _track),
         "albums": _items(results.get("albums", {}), _album),
         "playlists": _items(results.get("playlists", {}), _playlist),
+        "artists": _items(results.get("artists", {}), _artist),
     }
+
+
+ARTIST_ALBUM_LIMIT = 100
+ALBUM_TRACK_PAGE = 100
+ALBUM_TRACK_LIMIT = 1000
+
+
+def _numeric_id(value: str, label: str) -> str:
+    text = str(value or "").strip()
+    if not text.isdigit():
+        raise DeezerError(f"{label} id is invalid")
+    return text
+
+
+def artist_detail(
+    artist_id: str,
+    limit: int = ARTIST_ALBUM_LIMIT,
+    timeout: int = DEFAULT_TIMEOUT,
+    fetch: Callable[[str], dict] | None = None,
+) -> dict:
+    """Artist metadata plus its albums, newest Deezer order."""
+    artist_id = _numeric_id(artist_id, "artist")
+    try:
+        size = max(1, min(ARTIST_ALBUM_LIMIT, int(limit)))
+    except (TypeError, ValueError) as exc:
+        raise DeezerError("limit must be an integer") from exc
+
+    getter = fetch or (lambda path: _get_json(path, timeout))
+    artist_payload = getter(f"/artist/{artist_id}")
+    albums_payload = getter(
+        f"/artist/{artist_id}/albums?" + urlencode({"limit": size, "index": 0})
+    )
+    artist = _artist(artist_payload)
+    if not artist:
+        raise DeezerError("Deezer returned an invalid artist")
+    return {"artist": artist, "albums": _items(albums_payload, _album)}
+
+
+def album_detail(
+    album_id: str,
+    limit: int = ALBUM_TRACK_LIMIT,
+    timeout: int = DEFAULT_TIMEOUT,
+    fetch: Callable[[str], dict] | None = None,
+) -> dict:
+    """Album metadata plus its ordered tracks, paging Deezer's track endpoint."""
+    album_id = _numeric_id(album_id, "album")
+    try:
+        max_tracks = max(1, min(ALBUM_TRACK_LIMIT, int(limit)))
+    except (TypeError, ValueError) as exc:
+        raise DeezerError("limit must be an integer") from exc
+
+    getter = fetch or (lambda path: _get_json(path, timeout))
+    album_payload = getter(f"/album/{album_id}")
+    album = _album(album_payload)
+    if not album:
+        raise DeezerError("Deezer returned an invalid album")
+
+    tracks: list[dict] = []
+    seen: set[str] = set()
+    index = 0
+    total = int(album_payload.get("nb_tracks") or 0)
+    while index < max_tracks:
+        page = getter(
+            f"/album/{album_id}/tracks?"
+            + urlencode({"limit": min(ALBUM_TRACK_PAGE, max_tracks - index), "index": index})
+        )
+        data = page.get("data") if isinstance(page, dict) else None
+        if not isinstance(data, list) or not data:
+            break
+        for item in data:
+            track = _track(item)
+            if not track or track["id"] in seen:
+                continue
+            seen.add(track["id"])
+            tracks.append(track)
+        fetched = len(data)
+        index += fetched
+        if fetched < ALBUM_TRACK_PAGE or (total and index >= total):
+            break
+
+    return {"album": album, "tracks": tracks}
