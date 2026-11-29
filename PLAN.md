@@ -426,8 +426,8 @@ with a one-off manifest (mutagen on the NAS, no audio transcoding):
       moved `The Heist` out of the doubled folder.
 - [x] Tagless `Unknown Artist - Unknown.flac` identified from its lyrics as
       “New Walk” by 紫 今; retagged, moved and its `.lrc` header fixed.
-- [x] 14 exact duplicates moved to `/mnt/TB2/navidrome/Music/_trash_exact_duplicates/`
-      (same ISRC/title + duration); one alternate Scialla version to `_extras/`.
+- [x] 14 exact duplicates verified (same ISRC/title + duration) and deleted;
+      one alternate Scialla version kept under `_extras/`.
 - [x] Pruned 18 empty source folders; Navidrome missing rows purged, album
       stats fixed, one library (`Espo02`) left. Backup:
       `navidrome.db.bak-20261129-2246`.
