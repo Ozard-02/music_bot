@@ -346,3 +346,59 @@ already dead.  The 1.2.4 lock/status did not touch that due calculation.
 - [x] The cross-process refresh wrapper uses the same lead.
 - [x] Tests for equal timestamp, 1h/3h before expiry, past refresh_after.
 - [x] Full suite: 505 passed (includes the artist search feature on main).
+
+Deployed 2026-11-29: NAS check at 14:41Z confirmed the root cause
+(`refresh_after == expires_at` -> both required sessions expired at 14:34Z).
+Fresh sessions (valid to 20:40Z) were copied, and `musicbot` now runs
+`ghcr.io/ozard-02/music_loop:1.2.5`; the first 1.2.5 check is `ok: true`,
+next due refresh 18:39Z. 1.2.5 also contains the artist search endpoints.
+
+## Phase 21 — the gateway's 24h session cap (2026-11-29)
+
+The recurring expiry is **not** a refresh bug.  The gateway enforces an
+absolute session lifetime of ~24h from creation; refresh only extends by 4h
+and is clipped at the cap.  Evidence from `session_status.jsonl`:
+
+- 2026-11-28T14:34Z session created, first expiry 20:34Z.
+- Refreshes at 18:40, 22:41, 02:41, 06:41 all added 4h.
+- 2026-11-29T10:41Z refresh returned expiry **14:34Z** (not 14:41Z) and
+  `refresh_after == expires_at` — the gateway saying "last expiry".
+- 2026-11-29T14:34Z both sessions expired, exactly 24h after creation.
+- A bootstrap probe with an old known `install_id` returns a Turnstile
+  challenge, not a session: there is no browserless renewal past the cap.
+
+1.2.5's 2h lead fixes the earlier "refresh after expiry" failure but cannot
+beat the cap.  Current session created 14:40Z on 29/11 caps at 14:40Z on
+30/11.  Options under discussion: workstation timer that re-seeds headlessly
+and copies the JSONs, a one-shot browser sidecar on the NAS, or long-lived
+provider credentials.  Do not re-seed manually without deciding the path.
+
+## Phase 22 — Album-context metadata + tag repair (2026-11-29)
+
+`/fixmetadata`'s Spotify search fallback corrupted fresh Deezer downloads:
+search returns the track artists as `album_artist`, position 0 and no total /
+date, so `MM Vol. 2` and `MM Vol. 4` split into one Navidrome album per
+featured artist with `TRACKNUMBER=1`. The downloads themselves were correct;
+the repair pass was not.
+
+- [x] `deezer_meta.py`: pass `artist_names` / `album_artist_names` (commas stay
+      inside a name), prefer the album release date over the track date.
+- [x] `deezer_meta.py`: `fetch_album_id_for_isrc()` / `fetch_album_tracks()`
+      for deterministic album resolution when there is no Spotify URL.
+- [x] `scripts/fix_metadata.py`: Spotify URL → track + album hydration; ISRC →
+      Deezer album; Deezer URL → track/album; Spotify search only as a last
+      resort with album hydration, otherwise skip. ISRC mismatch skips.
+- [x] `flac_utils.retag_core_tags()`: rewrite only ALBUM/ALBUMARTIST/
+      TRACKNUMBER/TRACKTOTAL/DISCNUMBER/DISCTOTAL/DATE/ISRC in place.
+- [x] `downloader._retag_existing()`: album/track jobs repair wrong core tags
+      on files that already exist; playlist jobs do not guess.
+- [x] Tests: Deezer names/date/ISRC lookup, album hydration, no-bare-search,
+      ISRC mismatch, retag-on-skip, comma names. Full suite: 518 passed.
+- [x] Repair `MadMan/MM Vol. 2` and `MM Vol. 4` from Deezer album metadata by
+      ISRC (title+duration fallback for the re-released "Solo Per Me"); delete
+      the duplicate Intro and `Veleno 8 (feat. Gemitaiz)` files + `.lrc`.
+      Verified: 10 and 16 tracks, `ALBUMARTIST=MadMan`, positions 1..10/16.
+- [x] Navidrome: removed the overlapping `/music` (`Music Library`) row and
+      its cascaded media files, kept `Espo02` (`/music/Espo02_Music`); removed
+      the two stale missing rows for the deleted duplicates and fixed the two
+      album counters. Backup: `navidrome.db.bak-20261129-2217`.

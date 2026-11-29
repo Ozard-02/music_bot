@@ -59,7 +59,8 @@ def _cover(album: dict) -> str:
     return ""
 
 
-def _artists(track: dict) -> str:
+def _artist_names(track: dict) -> list[str]:
+    """Credited artists as a list, so names containing commas stay whole."""
     contributors = track.get("contributors")
     if isinstance(contributors, list):
         names = [
@@ -70,11 +71,11 @@ def _artists(track: dict) -> str:
         # Keep first-seen order, drop duplicates (Deezer repeats the lead).
         unique = list(dict.fromkeys(names))
         if unique:
-            return ", ".join(unique)
+            return unique
     artist = track.get("artist")
     if isinstance(artist, dict) and artist.get("name"):
-        return str(artist["name"])
-    return "Unknown"
+        return [str(artist["name"])]
+    return ["Unknown"]
 
 
 def _album_artist(album: dict, track: dict) -> str:
@@ -114,6 +115,8 @@ def _track_metadata(
     artist_id = str(artist.get("id") or "")
     title = str(track.get("title") or "Unknown")
     album_title = str(album_data.get("title") or "Unknown")
+    artist_names = _artist_names(track)
+    album_artist = _album_artist(album_data, track)
 
     try:
         duration_ms = max(0, int(track.get("duration") or 0)) * 1000
@@ -137,16 +140,21 @@ def _track_metadata(
         # Spotify IDs in logs and duplicate checks.
         id=f"deezer-{track_id}" if track_id else "",
         title=title,
-        artists=_artists(track),
+        artists=", ".join(artist_names),
+        artist_names=artist_names,
         album=album_title,
-        album_artist=_album_artist(album_data, track),
+        album_artist=album_artist,
+        album_artist_names=[album_artist],
         isrc=str(track.get("isrc") or ""),
         track_number=track_number,
         disc_number=disc_number,
         total_tracks=total_tracks or int(album_data.get("nb_tracks") or 0),
         total_discs=total_discs,
         duration_ms=duration_ms,
-        release_date=str(track.get("release_date") or album_data.get("release_date") or ""),
+        # The album's date, not the track's: a track keeps the date of the
+        # single/original release it first appeared on, which made DATE vary
+        # within one album.
+        release_date=str(album_data.get("release_date") or track.get("release_date") or ""),
         cover_url=_cover(album_data),
         external_url=f"https://www.deezer.com/track/{track_id}",
         album_id=album_id,
@@ -398,12 +406,49 @@ async def fetch_tracks(url: str, timeout: int = DEFAULT_TIMEOUT) -> list[TrackMe
     if not parsed:
         raise DeezerMetadataError("Not a Deezer track, album or playlist link")
 
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    async with httpx.AsyncClient(
-        timeout=timeout, follow_redirects=True, headers=headers
-    ) as client:
+    async with _client(timeout) as client:
         if parsed["type"] == "track":
             return [await _track(client, parsed["id"])]
         if parsed["type"] == "album":
             return await _album_tracks(client, parsed["id"])
         return await _playlist_tracks(client, parsed["id"])
+
+
+def _client(timeout: int = DEFAULT_TIMEOUT) -> httpx.AsyncClient:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    return httpx.AsyncClient(
+        timeout=timeout, follow_redirects=True, headers=headers
+    )
+
+
+async def fetch_album_id_for_isrc(
+    isrc: str, timeout: int = DEFAULT_TIMEOUT
+) -> str | None:
+    """Deezer album id for an ISRC, or None when Deezer has no match.
+
+    Used by the repair tool: an ISRC identifies the recording, and the album
+    detail is where the album artist / track position live. The track endpoint
+    alone embeds an album object without `artist` or `nb_tracks`.
+    """
+    isrc = (isrc or "").strip()
+    if not isrc:
+        return None
+
+    async with _client(timeout) as client:
+        try:
+            data = await _get(client, f"/track/isrc:{isrc}")
+        except DeezerMetadataError as exc:
+            log.warning("Deezer ISRC lookup failed for %s: %s", isrc, exc)
+            return None
+
+    album = data.get("album") if isinstance(data.get("album"), dict) else {}
+    album_id = str(album.get("id") or "")
+    return album_id or None
+
+
+async def fetch_album_tracks(
+    album_id: str, timeout: int = DEFAULT_TIMEOUT
+) -> list[TrackMetadata]:
+    """Full, ordered track list for a Deezer album id (with album artist)."""
+    async with _client(timeout) as client:
+        return await _album_tracks(client, str(album_id))

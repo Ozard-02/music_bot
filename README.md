@@ -38,7 +38,7 @@ download subprocess, not in the parent. See [ARCHITECTURE.md](ARCHITECTURE.md).
 | `/retry <id>` | Re-queue one failed item and reset its retries |
 | `/mkplaylist <url> [name]` | Generate m3u8 from Spotify playlist (name defaults to Spotify title) |
 | `/mkplaylist <name>` | Create empty `name.m3u8` (no url) |
-| `/fixmetadata [folder]` | Re-tag all FLACs in a folder inside your library (fixes split albums in Navidrome) |
+| `/fixmetadata [folder]` | Re-tag all FLACs in a folder inside your library (album-context re-tag; fixes split albums in Navidrome) |
 | `/synclyrics [folder] [--force]` | Fetch missing/unsynced lyrics + `.lrc` sidecars only (no re-tag, no moves) |
 | `/rmplaylist [name]` | Delete every track in `name.m3u8` (default `Trash`) + prune empty folders |
 | `/spotify` | Show Spotify search credential status |

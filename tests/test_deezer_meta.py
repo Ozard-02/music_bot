@@ -11,6 +11,8 @@ import pytest
 import spotiflac_patch  # noqa: F401  (skip SpotiFLAC's GitHub version check)
 from deezer_meta import (
     DeezerMetadataError,
+    fetch_album_id_for_isrc,
+    fetch_album_tracks,
     fetch_tracks,
     is_deezer_url,
     parse_deezer_url,
@@ -116,6 +118,72 @@ async def test_track_fetch_maps_album_artist_and_isrc(monkeypatch):
     assert track.external_url == "https://www.deezer.com/track/3135553"
     assert track.album_url == "https://www.deezer.com/album/302127"
     assert track.artist_url == "https://www.deezer.com/artist/27"
+
+
+@pytest.mark.asyncio
+async def test_commas_stay_whole_and_album_date_wins(monkeypatch):
+    """A comma is part of a name too; the album date beats the track date."""
+    track = _track(
+        release_date="2000-01-01",
+        contributors=[{"name": "Tyler, The Creator"}],
+        artist={"id": 27, "name": "Tyler, The Creator"},
+    )
+    album = _album()
+    album["artist"] = {"id": 27, "name": "Tyler, The Creator"}
+    album["release_date"] = "2001-03-12"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/track/3135553":
+            return httpx.Response(200, json=track)
+        if request.url.path == "/album/302127":
+            return httpx.Response(200, json=album)
+        raise AssertionError(request.url)
+
+    _install_transport(monkeypatch, handler)
+    result = (await fetch_tracks("https://www.deezer.com/track/3135553"))[0]
+
+    assert result.artist_names == ["Tyler, The Creator"]
+    assert result.album_artist_names == ["Tyler, The Creator"]
+    assert result.artists == "Tyler, The Creator"
+    assert result.album_artist == "Tyler, The Creator"
+    assert result.release_date == "2001-03-12"
+
+
+@pytest.mark.asyncio
+async def test_fetch_album_id_for_isrc(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/track/isrc:GBDUW0000053"
+        return httpx.Response(200, json=_track())
+
+    _install_transport(monkeypatch, handler)
+    assert await fetch_album_id_for_isrc("GBDUW0000053") == "302127"
+    assert await fetch_album_id_for_isrc("") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_album_tracks_returns_full_album(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/album/302127":
+            return httpx.Response(200, json=_album())
+        if request.url.path == "/album/302127/tracks":
+            return httpx.Response(
+                200,
+                json={"data": _album()["tracks"]["data"], "total": 2, "next": None},
+            )
+        if request.url.path == "/track/3135553":
+            return httpx.Response(200, json=_track())
+        if request.url.path == "/track/3135554":
+            return httpx.Response(
+                200,
+                json=_track(track_id=3135554, title="Aerodynamic"),
+            )
+        raise AssertionError(request.url)
+
+    _install_transport(monkeypatch, handler)
+    tracks = await fetch_album_tracks("302127")
+
+    assert [t.title for t in tracks] == ["One More Time", "Aerodynamic"]
+    assert all(t.album_artist == "Daft Punk" for t in tracks)
 
 
 @pytest.mark.asyncio

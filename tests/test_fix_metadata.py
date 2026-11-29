@@ -15,7 +15,11 @@ from scripts.fix_metadata import (
 )
 
 
-def _track(album="MADAME", title="MAREA", album_artist="Madame", artists="Madame", cover_url=""):
+def _track(
+    album="MADAME", title="MAREA", album_artist="Madame", artists="Madame",
+    cover_url="", track_number=2, total_tracks=18, album_id="",
+    disc_number=1, total_discs=1, isrc="",
+):
     from SpotiFLAC.core.models import TrackMetadata
 
     return TrackMetadata(
@@ -24,8 +28,12 @@ def _track(album="MADAME", title="MAREA", album_artist="Madame", artists="Madame
         artists=artists,
         album=album,
         album_artist=album_artist,
-        track_number=2,
-        total_tracks=18,
+        track_number=track_number,
+        total_tracks=total_tracks,
+        album_id=album_id,
+        disc_number=disc_number,
+        total_discs=total_discs,
+        isrc=isrc,
         cover_url=cover_url,
     )
 
@@ -81,16 +89,21 @@ class TestFixAlbumFolder:
             (folder / n).write_bytes(b"fake")
         return folder
 
-    def _patch_flac(self, urls=None):
+    def _patch_flac(self, urls=None, tags=None):
         from contextlib import ExitStack, contextmanager
 
         urls = urls or {}
+        tags = tags or {}
 
         def _fake_flac(path):
             audio = MagicMock()
-            url = urls.get(Path(path).name)
+            name = Path(path).name
+            url = urls.get(name)
+            extra = tags.get(name) or {}
 
             def get(tag, default=None):
+                if tag in extra:
+                    return [extra[tag]]
                 if tag in ("URL", "comment") and url:
                     return [url]
                 return default
@@ -236,6 +249,134 @@ class TestFixAlbumFolder:
         details = " ".join(res["details"])
         assert "Domani smetto" in details
         assert "PROTOMARANZA" not in details
+
+    @pytest.mark.asyncio
+    async def test_search_match_is_hydrated_from_album(self, tmp_path):
+        """Search results lack album artists/track totals; use the album."""
+        folder = self._make_folder(tmp_path, names=["Madame - MAREA.flac"])
+        search_hit = _track(
+            album="MADAME", title="MAREA",
+            album_artist="Madame, Guest", artists="Madame, Guest",
+            track_number=0, total_tracks=0, album_id="alb1",
+        )
+        album_track = _track(
+            album="MADAME", title="MAREA",
+            album_artist="Madame", artists="Madame, Guest",
+            track_number=2, total_tracks=18,
+        )
+        mock_embed = AsyncMock()
+
+        with self._patch_flac(), patch(
+            "SpotiFLAC.core.tagger.embed_metadata_async", mock_embed
+        ), patch("SpotiFLAC.client.SpotifyMetadataClient") as client_cls, patch(
+            "scripts.fix_metadata.resolve_cover_data", AsyncMock(return_value=None)
+        ):
+            client = client_cls.return_value
+            client.search_tracks_async = AsyncMock(return_value=[search_hit])
+            client.get_album_tracks_async = AsyncMock(
+                return_value=({"name": "MADAME"}, [album_track])
+            )
+
+            res = await fix_album_folder(folder, apply=True)
+
+        assert res["fixed"] == 1
+        metadata = mock_embed.call_args.kwargs["metadata"]
+        assert metadata.album_artist == "Madame"
+        assert metadata.track_number == 2
+        assert metadata.total_tracks == 18
+
+    @pytest.mark.asyncio
+    async def test_search_without_album_context_is_skipped(self, tmp_path):
+        """Never write a search result's track artists as the album artist."""
+        folder = self._make_folder(tmp_path, names=["Madame - MAREA.flac"])
+        search_hit = _track(
+            album="MADAME", title="MAREA",
+            album_artist="Madame, Guest", artists="Madame, Guest",
+            track_number=0, total_tracks=0, album_id="",
+        )
+        mock_embed = AsyncMock()
+
+        with self._patch_flac(), patch(
+            "SpotiFLAC.core.tagger.embed_metadata_async", mock_embed
+        ), patch("SpotiFLAC.client.SpotifyMetadataClient") as client_cls:
+            client = client_cls.return_value
+            client.search_tracks_async = AsyncMock(return_value=[search_hit])
+
+            res = await fix_album_folder(folder, apply=True)
+
+        assert res["fixed"] == 0
+        assert res["skipped"] == 1
+        assert "album context unavailable" in " ".join(res["details"])
+        mock_embed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_deezer_isrc_resolves_full_album_context(self, tmp_path):
+        """A fresh Deezer download has no Spotify URL; resolve by ISRC."""
+        folder = self._make_folder(tmp_path, names=["Madame - MAREA.flac"])
+        track = _track(
+            album="MADAME", title="MAREA", album_artist="Madame",
+            artists="Madame, Guest", track_number=2, total_tracks=18,
+            album_id="302127", isrc="ITDF42100021",
+        )
+        mock_embed = AsyncMock()
+
+        class FakeFLAC:
+            def __init__(self, _path):
+                self.tags = {"ISRC": ["ITDF42100021"]}
+
+            def get(self, tag, default=None):
+                return self.tags.get(tag, default)
+
+            def __setitem__(self, key, value):
+                self.tags[key] = value if isinstance(value, list) else [value]
+
+            def save(self):
+                pass
+
+        with patch("scripts.fix_metadata.FLAC", FakeFLAC), patch(
+            "flac_utils.FLAC", FakeFLAC
+        ), patch(
+            "SpotiFLAC.core.tagger.embed_metadata_async", mock_embed
+        ), patch("SpotiFLAC.client.SpotifyMetadataClient") as client_cls, patch(
+            "scripts.fix_metadata.fetch_album_id_for_isrc",
+            AsyncMock(return_value="302127"),
+        ), patch(
+            "scripts.fix_metadata.fetch_album_tracks",
+            AsyncMock(return_value=[track]),
+        ), patch(
+            "scripts.fix_metadata.resolve_cover_data", AsyncMock(return_value=None)
+        ):
+            res = await fix_album_folder(folder, apply=True)
+
+        assert res["fixed"] == 1
+        metadata = mock_embed.call_args.kwargs["metadata"]
+        assert metadata.album_artist == "Madame"
+        assert metadata.track_number == 2
+        assert metadata.total_tracks == 18
+
+    @pytest.mark.asyncio
+    async def test_mismatched_isrc_is_not_retagged(self, tmp_path):
+        folder = self._make_folder(tmp_path, names=["Madame - MAREA.flac"])
+        wrong = _track(
+            album="MADAME", title="MAREA", isrc="WRONGISRC",
+        )
+        mock_embed = AsyncMock()
+
+        with self._patch_flac(
+            urls={"Madame - MAREA.flac": "open.spotify.com/track/abc123"},
+            tags={"Madame - MAREA.flac": {"ISRC": "ITDF42100021"}},
+        ), patch(
+            "SpotiFLAC.core.tagger.embed_metadata_async", mock_embed
+        ), patch("SpotiFLAC.client.SpotifyMetadataClient") as client_cls:
+            client = client_cls.return_value
+            client.get_track_async = AsyncMock(return_value=wrong)
+
+            res = await fix_album_folder(folder, apply=True)
+
+        assert res["fixed"] == 0
+        assert res["skipped"] == 1
+        assert "ISRC mismatch" in " ".join(res["details"])
+        mock_embed.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_foreign_file_moved_to_real_album_folder(self, tmp_path):

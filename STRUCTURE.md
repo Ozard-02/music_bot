@@ -68,6 +68,12 @@ bot.py ──handle_message──► resolver.parse_inputs(text)   # one item pe
    ──► worker updates queue rows + bot edits Telegram message
 ```
 
+Before downloading, `_download_tracks` partitions existing/missing tracks. For
+album and track jobs it also verifies `ALBUM`/`ALBUMARTIST`/`TRACKNUMBER`/... on
+existing files and rewrites only the wrong core tags (`flac_utils.retag_core_tags`)
+— re-adding a link repairs bad tags without downloading audio again. Playlist
+jobs skip this because their per-track album context is weaker.
+
 ### Search message
 ```
 bot.py ──► queue_manager.enqueue(query, user)

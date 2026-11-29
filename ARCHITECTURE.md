@@ -63,8 +63,8 @@ target predates this stack; the hard rule is still "well under the old 89MiB".
 | `download_job.py` | Entry point: reads one JSON spec from stdin, runs the job, emits JSON-lines |
 | `search_job.py` | Legacy Spotify search entry point (tests/rollback; the Laila API no longer spawns it) |
 | `resolver_match.py` | Fuzzy artist/title matching + `resolve_search` (imports difflib/unicodedata) |
-| `deezer_meta.py` | Deezer track/album/playlist metadata → `TrackMetadata`, including ISRC enrichment |
-| `downloader.py` | Download engine (`run_url` for Spotify, `run_deezer` for Deezer): resolution, partition, parallel download, rename, cover |
+| `deezer_meta.py` | Deezer track/album/playlist metadata → `TrackMetadata`; real artist name lists, album date, ISRC→album lookup for repair |
+| `downloader.py` | Download engine (`run_url` for Spotify, `run_deezer` for Deezer): resolution, partition, parallel download, rename, cover, in-place tag repair on skip |
 | `spotiflac_patch.py` | Import-time monkey-patches (GitHub version-check skip, console/input silencing, MB no-op, ProgressManager neutralization) |
 | `session_refresh.py` | Refresh the signed `zarz-v2` sessions over HTTP (no browser); run by the worker every 30 minutes |
 | `m3u8.py` | Playlist m3u8 + cover generation (auto-build happens here, not in parent) |

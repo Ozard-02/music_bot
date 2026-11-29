@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Re-tag FLAC files via the SpotiFLAC metadata pipeline.
+"""Re-tag FLAC files with album context.
 
 Fixes the "one album name split into multiple Navidrome albums" problem:
 re-embedding through SpotiFLAC deletes the old tags, strips every
-MUSICBRAINZ_* ID (which came from Qobuz enrichment and were often bogus,
-causing Navidrome to group the same album into several releases) and writes
-clean Spotify metadata with Apple-first enrichment (Deezer/SoundCloud as
-fallbacks).
+MUSICBRAINZ_* ID (which came from Qobuz enrichment and were often bogus)
+and writes clean metadata with Apple-first enrichment.
 
-Files whose real album (from Spotify) differs from the album folder they sit
-in are moved into the folder of their real album. Nothing is ever deleted.
+Album-level fields always come from the album, never from a single track:
+a Spotify URL is hydrated through the album endpoint, a fresh Deezer file is
+resolved by ISRC + Deezer album detail, and Spotify search is only a last
+resort that must yield an album context or the file is skipped. Files whose
+real album differs from the folder they sit in are moved into the folder of
+their real album. Nothing is ever deleted.
 
 Examples:
     python scripts/fix_metadata.py Albums/MADAME --dry-run
@@ -30,7 +32,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mutagen.flac import FLAC
 
 from config import SCRIPT_MAX_CONCURRENT as MAX_CONCURRENT, silence_spotiflac_loggers
-from flac_utils import embed_cover, get_spotify_id_from_file, read_lrc, resolve_cover_data, write_lrc_sidecar
+from deezer_meta import (
+    fetch_album_id_for_isrc,
+    fetch_album_tracks,
+    fetch_tracks as fetch_deezer_tracks,
+    is_deezer_url,
+)
+from flac_utils import (
+    embed_cover,
+    get_spotify_id_from_file,
+    read_lrc,
+    resolve_cover_data,
+    retag_core_tags,
+    write_lrc_sidecar,
+)
 from resolver_match import best_track_match
 from spotiflac_patch import reset_progress_manager
 from track_utils import sanitize
@@ -64,6 +79,114 @@ def _read_existing(filepath: str | Path) -> dict[str, str]:
         }
     except Exception:
         return {"album": "", "albumartist": ""}
+
+
+def _read_tag(filepath: str | Path, tag: str) -> str:
+    try:
+        audio = FLAC(str(filepath))
+        return (audio.get(tag, [""])[0] or "").strip()
+    except Exception:
+        return ""
+
+
+def _norm_title(value: str) -> str:
+    return " ".join((value or "").casefold().split())
+
+
+async def _album_tracks_cached(spotify, album_id: str, cache: dict) -> list:
+    key = ("spotify", album_id)
+    if key not in cache:
+        try:
+            _, tracks = await spotify.get_album_tracks_async(album_id)
+        except Exception as exc:
+            log.debug("Spotify album fetch failed for %s: %s", album_id, exc)
+            tracks = []
+        cache[key] = tracks
+    return cache[key]
+
+
+async def _hydrate_album(spotify, track, cache: dict):
+    """Take album artist/position/totals/date from the album, not the track.
+
+    Spotify search results (and getTrack) carry the *track* artists in
+    album_artist and no album total/date. Writing those over a file is what
+    split "MM Vol. 4" into one album per featured artist. The album endpoint
+    has the right values; if it cannot be fetched, leave the track alone and
+    let the caller skip it rather than guess.
+    """
+    if not track:
+        return track
+    album_id = str(getattr(track, "album_id", "") or "")
+    if not album_id:
+        return track
+
+    tracks = await _album_tracks_cached(spotify, album_id, cache)
+    if not tracks:
+        return track
+
+    match = next((t for t in tracks if t.id == track.id), None)
+    if match is None:
+        title = _norm_title(getattr(track, "title", ""))
+        duration = int(getattr(track, "duration_ms", 0) or 0)
+        for candidate in tracks:
+            if _norm_title(candidate.title) != title:
+                continue
+            candidate_duration = int(getattr(candidate, "duration_ms", 0) or 0)
+            if duration and candidate_duration and abs(candidate_duration - duration) > 2000:
+                continue
+            match = candidate
+            break
+    if match is None:
+        return track
+
+    total_discs = max(
+        (int(getattr(t, "disc_number", 1) or 1) for t in tracks),
+        default=int(getattr(match, "total_discs", 1) or 1),
+    )
+    return track.model_copy(update={
+        "album": match.album or track.album,
+        "album_artist": match.album_artist or track.album_artist,
+        "album_artist_names": match.album_artist_names or track.album_artist_names,
+        "album_id": match.album_id or track.album_id,
+        "album_url": match.album_url or track.album_url,
+        "track_number": match.track_number or track.track_number,
+        "disc_number": match.disc_number or track.disc_number,
+        "total_tracks": match.total_tracks or track.total_tracks,
+        "total_discs": total_discs,
+        "release_date": match.release_date or track.release_date,
+        "cover_url": match.cover_url or track.cover_url,
+        "copyright": match.copyright or track.copyright,
+    })
+
+
+async def _resolve_deezer(isrc: str, cache: dict):
+    """Resolve an ISRC to a full Deezer album track (correct album artist)."""
+    isrc = (isrc or "").strip().upper()
+    if not isrc:
+        return None
+
+    album_key = ("deezer-album", isrc)
+    if album_key not in cache:
+        try:
+            cache[album_key] = await fetch_album_id_for_isrc(isrc) or ""
+        except Exception as exc:
+            log.debug("Deezer ISRC lookup failed for %s: %s", isrc, exc)
+            cache[album_key] = ""
+    album_id = cache[album_key]
+    if not album_id:
+        return None
+
+    tracks_key = ("deezer-tracks", album_id)
+    if tracks_key not in cache:
+        try:
+            cache[tracks_key] = await fetch_album_tracks(album_id)
+        except Exception as exc:
+            log.debug("Deezer album fetch failed for %s: %s", album_id, exc)
+            cache[tracks_key] = []
+    return next(
+        (t for t in cache[tracks_key] if (t.isrc or "").upper() == isrc),
+        None,
+    )
 
 
 def _read_lyrics(filepath: str | Path) -> str:
@@ -152,6 +275,7 @@ async def fix_album_folder(
 
     spotify = SpotifyMetadataClient()
     sem = asyncio.Semaphore(MAX_CONCURRENT)
+    cache: dict = {}
 
     res = {
         "total": total,
@@ -169,9 +293,40 @@ async def fix_album_folder(
         async with sem:
             try:
                 sid = get_spotify_id_from_file(fpath)
+                isrc = _read_tag(fpath, "ISRC")
+                track = None
+
                 if sid:
-                    track = await spotify.get_track_async(sid)
-                else:
+                    try:
+                        track = await spotify.get_track_async(sid)
+                    except Exception as exc:
+                        llog.warning("  Spotify track %s failed: %s", sid, exc)
+                        track = None
+                    if track is not None:
+                        track = await _hydrate_album(spotify, track, cache)
+
+                # A fresh Deezer download has no Spotify URL. Its ISRC is the
+                # identity; the Deezer album endpoint supplies the album artist
+                # and track position that the Spotify search fallback guessed.
+                if (
+                    track is None
+                    or int(getattr(track, "total_tracks", 0) or 0) <= 0
+                ) and isrc:
+                    deezer_track = await _resolve_deezer(isrc, cache)
+                    if deezer_track is not None:
+                        track = deezer_track
+
+                if track is None:
+                    url = _read_tag(fpath, "URL")
+                    if url and is_deezer_url(url):
+                        try:
+                            resolved = await fetch_deezer_tracks(url)
+                        except Exception as exc:
+                            llog.debug("  Deezer URL resolution failed: %s", exc)
+                        else:
+                            track = resolved[0] if resolved else None
+
+                if track is None:
                     guess = _guess_metadata(fpath)
                     if not guess:
                         res["skipped"] += 1
@@ -184,11 +339,32 @@ async def fix_album_folder(
                         res["details"].append(f"SKIP {fpath.name} — no Spotify match")
                         return
                     track = best_track_match(tracks, artist, title)
+                    track = await _hydrate_album(spotify, track, cache)
+
                 if not track or not getattr(track, "id", None):
                     res["failed"] += 1
                     res["failed_files"].append(fpath.name)
                     res["details"].append(f"FAIL {fpath.name} — no track metadata")
                     return
+
+                if int(getattr(track, "total_tracks", 0) or 0) <= 0:
+                    res["skipped"] += 1
+                    res["details"].append(
+                        f"SKIP {fpath.name} — album context unavailable "
+                        f"(no TRACKTOTAL, not worth guessing)"
+                    )
+                    return
+
+                track_isrc = str(getattr(track, "isrc", "") or "").strip()
+                if isrc and track_isrc and isrc.upper() != track_isrc.upper():
+                    res["skipped"] += 1
+                    res["details"].append(
+                        f"SKIP {fpath.name} — ISRC mismatch "
+                        f"({isrc} != {track_isrc})"
+                    )
+                    return
+                if isrc and not track_isrc:
+                    track = track.model_copy(update={"isrc": isrc})
 
                 if apply:
                     old_lyrics = _read_lyrics(fpath)
@@ -210,6 +386,13 @@ async def fix_album_folder(
                         # them, so old (possibly wrong) covers survive.  Force a
                         # single clean cover.
                         await asyncio.to_thread(embed_cover, fpath, cover_data)
+                    # The tagger writes DATE as the year only; keep the album's
+                    # full date and the exact album-artist list. A failure here
+                    # must not undo the successful re-tag above.
+                    try:
+                        await asyncio.to_thread(retag_core_tags, fpath, track)
+                    except Exception as exc:
+                        llog.debug("  core-tag alignment failed for %s: %s", fpath.name, exc)
                     res["fixed"] += 1
                 else:
                     res["would_fix"] += 1

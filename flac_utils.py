@@ -229,3 +229,87 @@ def iter_flacs(root: str | Path):
     for f in sorted(root.rglob("*")):
         if f.is_file() and f.suffix.lower() == ".flac":
             yield f
+
+
+def _tag_list(audio, tag: str) -> list[str]:
+    return [
+        str(v).strip()
+        for v in (audio.get(tag, []) or [])
+        if str(v).strip()
+    ]
+
+
+def _tag_int(audio, tag: str) -> int | None:
+    values = _tag_list(audio, tag)
+    if not values:
+        return None
+    try:
+        return int(values[0].split("/", 1)[0].strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def retag_core_tags(fpath: str | Path, track) -> bool:
+    """Correct the tags Navidrome groups/orders an album by, in place.
+
+    Only the album-level fields are touched: lyrics, cover art, composer,
+    copyright and every other tag in the file stay as they are. This is what
+    makes a re-queued album repair bad tags without downloading the audio
+    again. Returns True when at least one tag changed.
+    """
+    audio = FLAC(str(fpath))
+    changes: dict[str, str | list[str]] = {}
+
+    album = str(getattr(track, "album", "") or "").strip()
+    if album and _tag_list(audio, "ALBUM") != [album]:
+        changes["ALBUM"] = album
+
+    album_artists = [
+        str(n).strip()
+        for n in (getattr(track, "album_artist_names", None) or [])
+        if str(n).strip()
+    ]
+    if not album_artists:
+        # Sources that do not expose the split list: keep the joined value as
+        # one name rather than guessing on every comma ("Tyler, The Creator").
+        joined = str(getattr(track, "album_artist", "") or "").strip()
+        if joined:
+            album_artists = [joined]
+    if album_artists and _tag_list(audio, "ALBUMARTIST") != album_artists:
+        changes["ALBUMARTIST"] = album_artists
+
+    track_number = int(getattr(track, "track_number", 0) or 0)
+    if track_number > 0 and _tag_int(audio, "TRACKNUMBER") != track_number:
+        changes["TRACKNUMBER"] = str(track_number)
+
+    total_tracks = int(getattr(track, "total_tracks", 0) or 0)
+    if total_tracks > 0 and _tag_int(audio, "TRACKTOTAL") != total_tracks:
+        changes["TRACKTOTAL"] = str(total_tracks)
+
+    disc_number = int(getattr(track, "disc_number", 0) or 0)
+    if disc_number > 0 and _tag_int(audio, "DISCNUMBER") != disc_number:
+        changes["DISCNUMBER"] = str(disc_number)
+
+    total_discs = int(getattr(track, "total_discs", 0) or 0)
+    if total_discs > 1 and _tag_int(audio, "DISCTOTAL") != total_discs:
+        changes["DISCTOTAL"] = str(total_discs)
+
+    release_date = str(
+        getattr(track, "release_date", "")
+        or getattr(track, "year", "")
+        or ""
+    ).strip()
+    if release_date and _tag_list(audio, "DATE") != [release_date]:
+        changes["DATE"] = release_date
+
+    isrc = str(getattr(track, "isrc", "") or "").strip()
+    if isrc and [v.upper() for v in _tag_list(audio, "ISRC")] != [isrc.upper()]:
+        changes["ISRC"] = isrc
+
+    if not changes:
+        return False
+
+    for key, value in changes.items():
+        audio[key] = value
+    audio.save()
+    return True

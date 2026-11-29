@@ -12,6 +12,7 @@ import pytest
 from downloader import (
     DownloadResult,
     _download_metadata,
+    _download_tracks,
     _rename_after_download,
     is_spotify_block,
     run_url,
@@ -132,6 +133,123 @@ def _make_client(track_return=None, playlist_return=None,
     return client
 
 
+def _real_track(track_id: str = "t1", **kwargs) -> TrackMetadata:
+    values = {
+        "id": track_id,
+        "title": "Song A",
+        "artists": "Artist",
+        "album": "Album",
+        "album_artist": "AlbumArtist",
+        "album_artist_names": ["AlbumArtist"],
+        "track_number": 1,
+        "total_tracks": 1,
+        "isrc": "ISRC1",
+    }
+    values.update(kwargs)
+    return TrackMetadata(**values)
+
+
+@pytest.mark.asyncio
+async def test_existing_file_bad_tags_are_retagged_on_skip(tmp_path, logger):
+    from mutagen.flac import FLAC
+
+    cfg = {
+        "output_dir": str(tmp_path),
+        "filename_format": "{artist} - {title}",
+        "use_artist_subfolders": True,
+        "use_album_subfolders": True,
+        "first_artist_only": True,
+        "embed_lyrics": True,
+        "quality": "LOSSLESS",
+        "services": ["qobuz", "deezer", "amazon"],
+    }
+    track = _real_track()
+    path = tmp_path / track_relative_path(track, cfg)
+    _write_flac(path, "t1")
+    audio = FLAC(str(path))
+    audio["ALBUMARTIST"] = ["Wrong Artist"]
+    audio["TRACKNUMBER"] = ["9"]
+    audio.save()
+
+    result = await _download_tracks(
+        AsyncMock(), [track], cfg, logger, retag_existing=True
+    )
+
+    assert result.to_dict() == {
+        "ok": 0, "skipped": 1, "failed": 0, "failed_tracks": [],
+        "gave_up_tracks": [], "providers": {}, "total": 1,
+    }
+    audio = FLAC(str(path))
+    assert audio["ALBUMARTIST"] == ["AlbumArtist"]
+    assert audio["TRACKNUMBER"] == ["1"]
+    assert audio["ISRC"] == ["ISRC1"]
+
+
+@pytest.mark.asyncio
+async def test_playlist_skip_does_not_retag(tmp_path, logger):
+    from mutagen.flac import FLAC
+
+    cfg = {
+        "output_dir": str(tmp_path),
+        "filename_format": "{artist} - {title}",
+        "use_artist_subfolders": True,
+        "use_album_subfolders": True,
+        "first_artist_only": True,
+        "embed_lyrics": True,
+        "quality": "LOSSLESS",
+        "services": ["qobuz", "deezer", "amazon"],
+    }
+    track = _real_track()
+    path = tmp_path / track_relative_path(track, cfg)
+    _write_flac(path, "t1")
+    audio = FLAC(str(path))
+    audio["ALBUMARTIST"] = ["Wrong Artist"]
+    audio.save()
+
+    await _download_tracks(
+        AsyncMock(), [track], cfg, logger, retag_existing=False
+    )
+
+    audio = FLAC(str(path))
+    assert audio["ALBUMARTIST"] == ["Wrong Artist"]
+
+
+@pytest.mark.asyncio
+async def test_normalize_tags_writes_full_album_date(tmp_path, logger):
+    from mutagen.flac import FLAC
+
+    from downloader import _normalize_tags
+
+    cfg = {
+        "output_dir": str(tmp_path),
+        "filename_format": "{artist} - {title}",
+        "use_artist_subfolders": True,
+        "use_album_subfolders": True,
+        "first_artist_only": True,
+    }
+    track = _real_track(
+        track_number=11,
+        total_tracks=16,
+        release_date="2021-11-12",
+        album_artist_names=["MadMan"],
+        album_artist="MadMan",
+        album="MM Vol. 4",
+    )
+    path = tmp_path / track_relative_path(track, cfg)
+    _write_flac(path, "t1")
+    audio = FLAC(str(path))
+    audio["DATE"] = ["2021"]
+    audio["ALBUMARTIST"] = ["MadMan", "Ivan"]
+    audio.save()
+
+    await _normalize_tags(track, cfg, logger)
+
+    audio = FLAC(str(path))
+    assert audio["DATE"] == ["2021-11-12"]
+    assert audio["ALBUMARTIST"] == ["MadMan"]
+    assert audio["TRACKNUMBER"] == ["11"]
+
+
 @pytest.mark.asyncio
 async def test_run_deezer_passes_metadata_to_download_worker(monkeypatch, config, logger):
     from downloader import run_deezer
@@ -147,7 +265,8 @@ async def test_run_deezer_passes_metadata_to_download_worker(monkeypatch, config
     called = {}
 
     async def fake_download_tracks(
-        client, tracks, cfg, logger, skip_titles, progress_cb, failure_cb, download_one=None
+        client, tracks, cfg, logger, skip_titles, progress_cb, failure_cb,
+        download_one=None, retag_existing=False,
     ):
         called["tracks"] = tracks
         called["result"] = await download_one(tracks[0])

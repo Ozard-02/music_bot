@@ -31,6 +31,7 @@ from flac_utils import (
     get_track_id_from_file,
     read_lrc,
     resolve_cover_data,
+    retag_core_tags,
     write_lrc_sidecar,
 )
 from track_utils import (
@@ -122,7 +123,16 @@ async def run_url(
                 return DownloadResult(failed=1, failed_tracks=[("", url, err)], total=1)
         else:
             _, tracks = await client.get_playlist(url)
-        return await _download_tracks(client, tracks, cfg, logger, skip_titles, progress_cb, failure_cb)
+        return await _download_tracks(
+            client,
+            tracks,
+            cfg,
+            logger,
+            skip_titles,
+            progress_cb,
+            failure_cb,
+            retag_existing=parsed["type"] in ("track", "album"),
+        )
 
 
 async def _download_metadata(client, track, *, is_album: bool = False):
@@ -201,6 +211,7 @@ async def run_deezer(
                 track,
                 is_album=is_album,
             ),
+            retag_existing=parsed["type"] in ("track", "album"),
         )
 
 
@@ -233,6 +244,25 @@ def _write_lyrics_sidecar(track, cfg: dict, logger: logging.Logger) -> None:
             logger.debug("Lyrics sidecar written for %s", rel)
     except Exception:
         logger.debug("Lyrics sidecar failed for %s", rel)
+
+
+async def _normalize_tags(track, cfg: dict, logger: logging.Logger) -> None:
+    """Align the core tags with the resolved album metadata.
+
+    SpotiFLAC's tagger writes DATE as the four-digit year and can keep a
+    track-level artist list; this second pass writes the album's full date and
+    the real album artist (comma names stay whole) without touching lyrics or
+    cover art.
+    """
+    rel = on_disk_relative_path(track, cfg)
+    if not rel:
+        return
+    try:
+        await asyncio.to_thread(
+            retag_core_tags, Path(cfg["output_dir"]) / rel, track
+        )
+    except Exception:
+        logger.debug("Could not normalize tags for %s", rel)
 
 
 # Cross-process in-flight guard: each job is its own process, so process-local
@@ -316,6 +346,42 @@ def _last_result(client, track_id: str):
     return None
 
 
+async def _retag_existing(tracks: list, cfg: dict, logger: logging.Logger) -> int:
+    """Correct album-level tags on files that were already on disk.
+
+    A file existing at the expected path used to mean "nothing to do", even
+    when its ALBUMARTIST/TRACKNUMBER were wrong (the /fixmetadata search
+    fallback wrote those). Re-adding the album now repairs them in place.
+    """
+    if not tracks:
+        return 0
+    root = Path(cfg["output_dir"])
+    retagged = 0
+    for track in tracks:
+        rel = on_disk_relative_path(track, cfg)
+        if not rel:
+            continue
+        lock_fd = _try_lock_track(track.id, cfg)
+        if lock_fd is None:
+            continue  # another job is writing this track right now
+        try:
+            if await asyncio.to_thread(retag_core_tags, root / rel, track):
+                retagged += 1
+                logger.info("Retagged existing file: %s", rel)
+        except Exception:
+            logger.debug("Could not retag existing file: %s", rel)
+        finally:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+    if retagged:
+        logger.info(
+            "Retagged %d existing track(s) with the album's metadata", retagged
+        )
+    return retagged
+
+
 async def _download_tracks(
     client,
     tracks: list,
@@ -325,6 +391,7 @@ async def _download_tracks(
     progress_cb=None,
     failure_cb=None,
     download_one=None,
+    retag_existing: bool = False,
 ) -> DownloadResult:
     existing, given_up, missing = partition_tracks(tracks, cfg, skip_titles)
     total = len(existing) + len(given_up) + len(missing)
@@ -334,6 +401,8 @@ async def _download_tracks(
         "Pre-check: %d/%d tracks exist on disk (%d new, %d given up)",
         existing_count, total, len(missing), given_up_count,
     )
+    if retag_existing and existing:
+        await _retag_existing(existing, cfg, logger)
 
     if not missing:
         logger.info("All %d tracks already on disk — nothing to do", total)
@@ -379,6 +448,7 @@ async def _download_tracks(
                             failure_cb(track.id, title, err)
                 else:
                     await asyncio.to_thread(_rename_after_download, track, cfg, logger, started)
+                    await _normalize_tags(track, cfg, logger)
                     await _fix_cover(track, cfg, logger)
                     if cfg.get("embed_lyrics"):
                         await asyncio.to_thread(_write_lyrics_sidecar, track, cfg, logger)

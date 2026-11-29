@@ -182,6 +182,85 @@ class _FakeAudio:
         return [val] if val else default
 
 
+class _RetagAudio:
+    def __init__(self, tags=None):
+        self.tags = {k: list(v) for k, v in (tags or {}).items()}
+        self.saved = False
+
+    def get(self, tag, default=None):
+        return self.tags.get(tag, default)
+
+    def __setitem__(self, key, value):
+        self.tags[key] = value if isinstance(value, list) else [value]
+
+    def save(self):
+        self.saved = True
+
+
+def _retag_track(**kwargs):
+    values = {
+        "album": "MM Vol. 4",
+        "album_artist": "MadMan",
+        "album_artist_names": ["MadMan"],
+        "track_number": 11,
+        "total_tracks": 16,
+        "disc_number": 1,
+        "total_discs": 1,
+        "release_date": "2021-11-12",
+        "isrc": "ITDF42100021",
+    }
+    values.update(kwargs)
+    return type("T", (), values)()
+
+
+class TestRetagCoreTags:
+    def test_correct_tags_are_left_alone(self, monkeypatch):
+        from flac_utils import retag_core_tags
+
+        audio = _RetagAudio({
+            "ALBUM": ["MM Vol. 4"],
+            "ALBUMARTIST": ["MadMan"],
+            "TRACKNUMBER": ["11"],
+            "TRACKTOTAL": ["16"],
+            "DISCNUMBER": ["1"],
+            "DATE": ["2021-11-12"],
+            "ISRC": ["ITDF42100021"],
+        })
+        monkeypatch.setattr("flac_utils.FLAC", lambda _p: audio)
+        assert retag_core_tags("x.flac", _retag_track()) is False
+        assert audio.saved is False
+
+    def test_wrong_album_artist_and_number_are_replaced(self, monkeypatch):
+        from flac_utils import retag_core_tags
+
+        audio = _RetagAudio({
+            "ALBUM": ["MM Vol. 4"],
+            "ALBUMARTIST": ["MadMan", "Ivan"],
+            "TRACKNUMBER": ["1"],
+            "TRACKTOTAL": ["16"],
+            "DATE": ["2021-11-26"],
+            "ISRC": ["ITDF42100021"],
+        })
+        monkeypatch.setattr("flac_utils.FLAC", lambda _p: audio)
+        assert retag_core_tags("x.flac", _retag_track()) is True
+        assert audio.tags["ALBUMARTIST"] == ["MadMan"]
+        assert audio.tags["TRACKNUMBER"] == ["11"]
+        assert audio.tags["DATE"] == ["2021-11-12"]
+        assert audio.saved is True
+
+    def test_comma_name_stays_one_album_artist(self, monkeypatch):
+        from flac_utils import retag_core_tags
+
+        audio = _RetagAudio({"ALBUMARTIST": ["Tyler", "The Creator"]})
+        monkeypatch.setattr("flac_utils.FLAC", lambda _p: audio)
+        track = _retag_track(
+            album_artist="Tyler, The Creator",
+            album_artist_names=["Tyler, The Creator"],
+        )
+        assert retag_core_tags("x.flac", track) is True
+        assert audio.tags["ALBUMARTIST"] == ["Tyler, The Creator"]
+
+
 class TestReadLrc:
     LRC = "[01:23.45]hello world\n[02:30.00]bye"
     PLAIN = "just some words\nno timestamps here"
