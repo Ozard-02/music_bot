@@ -402,3 +402,38 @@ the repair pass was not.
       its cascaded media files, kept `Espo02` (`/music/Espo02_Music`); removed
       the two stale missing rows for the deleted duplicates and fixed the two
       album counters. Backup: `navidrome.db.bak-20261129-2217`.
+
+## Phase 23 — Second library cleanup pass (2026-11-29)
+
+Scanned all 2,956 FLACs after Phase 22. The same search-fallback damage and
+album-artist inconsistencies remained in seven other albums. Repaired in place
+with a one-off manifest (mutagen on the NAS, no audio transcoding):
+
+- [x] Track numbers restored from Deezer album tracklists: `MDMA` (5 tracks),
+      `io Individuo`, `PRIMA`, `NOI, LORO, GLI ALTRI`, `CCCP – Ortodossia II`;
+      disc numbers restored for `68 (Till The End)`.
+- [x] Album consolidation (retag + move to one folder):
+      `DOOM`/`HABITAT` → `nayt`;
+      `L'Alba` → `La Crème`;
+      `Scatola Nera` → `MadMan, Gemitaiz`;
+      `Scialla Semper` → 9-track `Massimo Pericolo`;
+      `Scialla Semper (Emodrill Repack)` → `Massimo Pericolo, Crookers`.
+- [x] Scialla Semper 9-track completed via two Deezer track downloads
+      (`Cocco`, `Scialla semper`), queued through the bot worker.
+- [x] Tyler, The Creator: merged `Tyler` + `The Creator` into one artist and
+      moved 19 files from `Tyler/`; album totals filled.
+- [x] Macklemore & Ryan Lewis: deduplicated the repeated artist values and
+      moved `The Heist` out of the doubled folder.
+- [x] Tagless `Unknown Artist - Unknown.flac` identified from its lyrics as
+      “New Walk” by 紫 今; retagged, moved and its `.lrc` header fixed.
+- [x] 14 exact duplicates moved to `/mnt/TB2/navidrome/Music/_trash_exact_duplicates/`
+      (same ISRC/title + duration); one alternate Scialla version to `_extras/`.
+- [x] Pruned 18 empty source folders; Navidrome missing rows purged, album
+      stats fixed, one library (`Espo02`) left. Backup:
+      `navidrome.db.bak-20261129-2246`.
+- [ ] Still partial, not re-downloaded: `Scatola Nera` 9/12, `L'Alba` 8/18,
+      `Scialla Semper (Emodrill Repack)` 10/13, Tyler albums.
+- [ ] Deferred duplicate-edition cleanup: `OBE`, `NOI, LORO, GLI ALTRI (Deluxe)`,
+      `Ora (Deluxe Version)`, `Cultura Italiana Pt.2` (alternate versions share
+      track numbers; needs edition decisions).
+- [ ] 2,515 older FLACs still have no ISRC; low priority (most have Spotify URLs).
