@@ -431,9 +431,11 @@ with a one-off manifest (mutagen on the NAS, no audio transcoding):
 - [x] Pruned 18 empty source folders; Navidrome missing rows purged, album
       stats fixed, one library (`Espo02`) left. Backup:
       `navidrome.db.bak-20261129-2246`.
+- [x] Removed 36 `.part`/`.enc` leftovers (301.2 MB); no playable files
+      touched, no Navidrome rows affected (`Tyler/IGOR` partial folder pruned).
 - [ ] Still partial, not re-downloaded: `Scatola Nera` 9/12, `L'Alba` 8/18,
       `Scialla Semper (Emodrill Repack)` 10/13, Tyler albums.
 - [ ] Deferred duplicate-edition cleanup: `OBE`, `NOI, LORO, GLI ALTRI (Deluxe)`,
       `Ora (Deluxe Version)`, `Cultura Italiana Pt.2` (alternate versions share
       track numbers; needs edition decisions).
-- [ ] 2,515 older FLACs still have no ISRC; low priority (most have Spotify URLs).
+- [ ] 2,466 older FLACs still have no ISRC; low priority (most have Spotify URLs).
