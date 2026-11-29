@@ -230,14 +230,13 @@ def _patch_session_lock() -> None:
 
     def _due(client) -> bool:
         now = datetime.now(timezone.utc)
+        expires_at = _parse(getattr(client, "expires_at", None))
+        if expires_at and (expires_at - now).total_seconds() <= 7200:
+            return True
         refresh_at = _parse(getattr(client, "refresh_after", None))
         if refresh_at:
             return now >= refresh_at
-        expires_at = _parse(getattr(client, "expires_at", None))
-        if not expires_at:
-            return False
-        skew = float(getattr(client, "refresh_skew_seconds", 3600))
-        return (expires_at - now).total_seconds() <= skew
+        return False
 
     def _reload(client) -> None:
         try:

@@ -333,3 +333,16 @@ the native providers entirely: every download now goes through a JS extension.
 - [x] Keeper checks every 30 minutes (was 1h) and retries each due refresh 3x.
 - [x] Verified two concurrent `--force` refreshes: both active, no 401.
 - [x] Tests: 496 passed.
+
+## Phase 20 — 1.2.5 refresh lead (2026-11-29)
+
+Root cause of the recurring expiry: the gateway returned
+`refresh_after == expires_at` for some refreshes.  The keeper trusted
+`refresh_after`, waited until expiry, and by the next check the session was
+already dead.  The 1.2.4 lock/status did not touch that due calculation.
+
+- [x] `_refresh_due()` enforces a 2h lead from `expires_at`; a
+      `refresh_after` at/after expiry can no longer defer the renewal.
+- [x] The cross-process refresh wrapper uses the same lead.
+- [x] Tests for equal timestamp, 1h/3h before expiry, past refresh_after.
+- [x] Full suite: 505 passed (includes the artist search feature on main).

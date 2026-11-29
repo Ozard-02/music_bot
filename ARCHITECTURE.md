@@ -77,7 +77,10 @@ through installed JavaScript extensions (`deezer`, `qobuz-web`, `amazon`), so
 the image includes Node.js.  The extensions authenticate against the Zarz v2
 gateway with a signed session stored in `~/.spotiflac/signed_sessions/`.
 
-A session lasts ~5 hours and is refreshed 2h before expiry.  A
+A session lasts ~5 hours and is refreshed with a 2h lead.  The gateway has
+returned `refresh_after == expires_at` for some refreshes, so the keeper does
+not trust that field alone: it renews whenever the remaining lifetime is <= 2h.
+A
 cross-process `flock` serializes `SignedSessionClient._refresh`; the download
 subprocesses and the keeper re-read the session under the lock, so they cannot
 rotate the secret against each other.  `worker.py` runs

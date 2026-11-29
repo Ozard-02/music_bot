@@ -56,16 +56,20 @@ def _parse_time(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+# The gateway has been seen returning refresh_after == expires_at.  Waiting
+# for that is too late: the session must be renewed with a margin.
+_REFRESH_LEAD_S = 7200
+
+
 def _refresh_due(client) -> bool:
     now = datetime.now(timezone.utc)
+    expires_at = _parse_time(getattr(client, "expires_at", None))
+    if expires_at and (expires_at - now).total_seconds() <= _REFRESH_LEAD_S:
+        return True
     refresh_at = _parse_time(getattr(client, "refresh_after", None))
     if refresh_at:
         return now >= refresh_at
-    expires_at = _parse_time(getattr(client, "expires_at", None))
-    if not expires_at:
-        return False
-    skew = float(getattr(client, "refresh_skew_seconds", 3600))
-    return (expires_at - now).total_seconds() <= skew
+    return False
 
 
 async def _refresh_with_retry(client, attempts: int = 3) -> tuple[bool, str]:
