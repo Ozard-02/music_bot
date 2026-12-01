@@ -77,19 +77,24 @@ through installed JavaScript extensions (`deezer`, `qobuz-web`, `amazon`), so
 the image includes Node.js.  The extensions authenticate against the Zarz v2
 gateway with a signed session stored in `~/.spotiflac/signed_sessions/`.
 
-A session lasts ~5 hours and is refreshed with a 2h lead.  The gateway has
-returned `refresh_after == expires_at` for some refreshes, so the keeper does
-not trust that field alone: it renews whenever the remaining lifetime is <= 2h.
-A
-cross-process `flock` serializes `SignedSessionClient._refresh`; the download
-subprocesses and the keeper re-read the session under the lock, so they cannot
-rotate the secret against each other.  `worker.py` runs
-`session_refresh.py` at startup and every 30 minutes, and appends every check
-to `~/.spotiflac/session_status.jsonl`; the bot log is
-`~/.spotiflac/spoty_loop.log`.  The first session must be created once with
-`scripts/seed_sessions.py` on a machine with a browser; the bot itself never
-launches one.  If the session is missing/expired, downloads fail and the
-worker sends a Telegram warning instead of retrying silently.
+A fresh session lasts ~6 hours; a normal refresh extends it by ~4 hours.  The
+gateway also enforces an **absolute ~24h lifetime**: the final refresh returns
+the same expiry and sets `refresh_after == expires_at`.  The keeper treats
+that as `capped` and stops refreshing; forcing another refresh returns
+`401 SESSION_INVALID`, which makes SpotiFLAC clear a session that was still
+valid for downloads.  A cross-process `flock` serializes
+`SignedSessionClient._refresh`; the download subprocesses and the keeper
+re-read the session under the lock, so they cannot rotate the secret against
+each other.  `worker.py` runs `session_refresh.py` at startup and every 30
+minutes, and appends every check to `~/.spotiflac/session_status.jsonl`; the
+bot log is `~/.spotiflac/spoty_loop.log`.
+
+The bot never launches a browser.  The first session, and each renewal after
+the 24h cap, is created by `scripts/seed_sessions.py` on a browser machine.
+`scripts/session_keeper.py` runs there every 2h (systemd user timer), reads
+the NAS `session_status.json`, re-seeds only when a session is expired, near
+expiry, or capped, and copies the new JSON files atomically into the NAS
+volume.
 
 ## IPC protocol
 

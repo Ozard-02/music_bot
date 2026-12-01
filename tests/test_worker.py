@@ -504,7 +504,7 @@ class TestSessionAlert:
             "results": [{"name": "qobuz-web", "state": "expired"}],
         })
         assert "Expired session" in msg
-        assert "seed_sessions.py" in msg
+        assert "session_keeper" in msg
 
     def test_refresh_error(self):
         msg = session_alert({

@@ -18,6 +18,7 @@ spoty_loop/
 │
 ├── download_job.py      # subprocess entry point: stdin spec → JSON-lines events
 ├── session_refresh.py   # refresh signed zarz-v2 sessions (subprocess; no browser)
+├── scripts/session_keeper.py # workstation timer: re-seed before the 24h cap + copy to NAS
 ├── search_job.py        # legacy Spotify search subprocess (tests/rollback)
 ├── resolver_match.py    # fuzzy name matching + resolve_search (subprocess only)
 ├── deezer_meta.py       # Deezer URL → TrackMetadata, ISRC enrichment (subprocess)

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check SpotiLoop signed sessions every 2 hours
+
+[Timer]
+OnCalendar=*-*-* 00/2:15:00
+Persistent=true
+RandomizedDelaySec=2m
+
+[Install]
+WantedBy=timers.target

@@ -101,6 +101,19 @@ def is_permanent_failure(error: str | None) -> bool:
     return any(marker in text for marker in _PERMANENT_ERROR_MARKERS)
 
 
+def _session_summary(raw: bytes) -> dict:
+    """The last JSON object session_refresh.py printed on stdout."""
+    for line in reversed((raw or b"").decode("utf-8", errors="replace").splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    return {}
+
+
 def session_alert(summary: dict) -> str | None:
     """Turn a session_refresh.py summary into an actionable Telegram message.
 
@@ -138,8 +151,9 @@ def session_alert(summary: dict) -> str | None:
             + ", ".join(f"<code>{esc(name)}</code>" for name in expired)
         )
         lines.append(
-            "  Run <code>scripts/seed_sessions.py</code> on a machine with a "
-            "browser, then copy the JSON files to the server."
+            "  The gateway's 24h cap was reached. The session keeper should "
+            "renew it automatically; if it does not, check "
+            "<code>session_keeper.log</code> on the workstation."
         )
     if other:
         lines.append(
@@ -321,6 +335,7 @@ class Worker:
         self._tasks: set[asyncio.Task] = set()
         self._paused_until = 0.0  # monotonic; set when Spotify blocks us
         self._session_warned = False
+        self._cap_warned = False
 
     async def run(self):
         self._logger.info("Worker started (max_parallel=%d)", self._max_parallel)
@@ -472,22 +487,27 @@ class Worker:
             await proc.wait()
             raise
 
+        summary = _session_summary(out)
         if proc.returncode == 0:
+            capped = [
+                str(item.get("name"))
+                for item in (summary.get("results") or [])
+                if isinstance(item, dict) and item.get("capped")
+            ]
+            if capped:
+                if not self._cap_warned:
+                    self._cap_warned = True
+                    self._logger.warning(
+                        "Sessions at the gateway 24h cap (session keeper should "
+                        "re-seed): %s",
+                        ", ".join(capped),
+                    )
+            else:
+                self._cap_warned = False
             if self._session_warned:
                 self._logger.info("Signed sessions are healthy again")
             self._session_warned = False
             return
-
-        summary: dict = {}
-        for line in reversed(out.decode("utf-8", errors="replace").splitlines()):
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                summary = json.loads(line)
-                break
-            except ValueError:
-                continue
 
         detail = (err or out or b"").decode("utf-8", errors="replace").strip()
         self._logger.warning(

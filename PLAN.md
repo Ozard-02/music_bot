@@ -439,3 +439,28 @@ with a one-off manifest (mutagen on the NAS, no audio transcoding):
       `Ora (Deluxe Version)`, `Cultura Italiana Pt.2` (alternate versions share
       track numbers; needs edition decisions).
 - [ ] 2,466 older FLACs still have no ISRC; low priority (most have Spotify URLs).
+
+### Phase 21 update — 2026-12-01
+
+The cap is confirmed by the logs, including a 1.2.5 regression:
+
+- 2026-11-30T10:57Z refresh returned the capped expiry 14:40Z with
+  `refresh_after == expires_at`.
+- 1.2.5 kept forcing the refresh because of the 2h lead.  At 12:57Z the
+  gateway answered 200 with the same expiry (`refresh did not extend the
+  expiry` in the log); at 14:28Z it answered `401 SESSION_INVALID`, and
+  SpotiFLAC cleared a session that was still valid, so downloads stopped
+  ~12 minutes before the real cap.
+
+Implemented:
+
+- [x] `session_refresh.py` reports `capped` and stops refreshing when
+      `refresh_after == expires_at` (the old 2h lead caused the 401).
+- [x] The cross-process wrapper in `spotiflac_patch.py` uses the same rule.
+- [x] `scripts/seed_sessions.py --force --non-interactive` re-verifies in a
+      temp dir with the live `install_id`, then swaps the new file atomically.
+- [x] `scripts/session_keeper.py` reads the NAS status every 2h and re-seeds
+      only when expired / <1h / capped, then copies both JSONs atomically.
+- [x] systemd user timer installed on the workstation (`spoty-loop-sessions`).
+- [x] Full suite: 525 passed.
+- [ ] Tag v1.2.6 and deploy `ghcr.io/ozard-02/music_loop:1.2.6` to TrueNAS.

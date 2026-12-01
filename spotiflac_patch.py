@@ -199,7 +199,7 @@ def _patch_session_lock() -> None:
     import asyncio
     import json
     import os
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     def _lock_path(client):
         return client._path.with_name(client._path.name + ".refresh.lock")
@@ -228,8 +228,20 @@ def _patch_session_lock() -> None:
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
+    def _final(client) -> bool:
+        # refresh_after == expires_at is the gateway's last expiry (24h cap).
+        # Refreshing then returns the same expiry, and eventually 401 clears
+        # the credentials before the real expiry.
+        expires_at = _parse(getattr(client, "expires_at", None))
+        refresh_at = _parse(getattr(client, "refresh_after", None))
+        if not expires_at or not refresh_at:
+            return False
+        return refresh_at >= expires_at - timedelta(seconds=60)
+
     def _due(client) -> bool:
         now = datetime.now(timezone.utc)
+        if _final(client):
+            return False
         expires_at = _parse(getattr(client, "expires_at", None))
         if expires_at and (expires_at - now).total_seconds() <= 7200:
             return True

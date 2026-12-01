@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew SpotiLoop signed sessions and copy them to TrueNAS
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/espo/code/spoty_loop
+Environment=CHROME_PATH=/home/espo/.local/bin/chrome-taste
+Environment=PATH=/home/espo/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/espo/code/spoty_loop/.venv/bin/python /home/espo/code/spoty_loop/scripts/session_keeper.py
+TimeoutStartSec=360
+Nice=10

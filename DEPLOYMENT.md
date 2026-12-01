@@ -15,11 +15,10 @@ docker compose logs -f music-bot
   (`~/Music`, `~/.spotiflac`) — downloads survive container rebuilds.
 - Downloads go through SpotiFLAC's JS extensions, which need Node.js (baked
   into the image) and a signed `zarz-v2` session. Sessions live in
-  `~/.spotiflac/signed_sessions/`; the bot refreshes them every 30 minutes. The first
-  session must be created on a machine with a browser:
-  `python scripts/seed_sessions.py --data-dir ~/.spotiflac`, then copy the
-  `zarz-v2-*.json` files to the server's volume (mode 0600). The bot itself
-  never runs a browser.
+  `~/.spotiflac/signed_sessions/`; the bot refreshes them every 30 minutes.
+  The gateway caps a session at **~24h**, so a browser machine must create a
+  new one before the cap. `scripts/session_keeper.py` does that automatically
+  every 2h (see below). The bot itself never runs a browser.
 - One container: `music-bot` runs the Telegram bot and, with `RUN_API=1`
   (set by compose), the HTTP API on port `8099` in a daemon thread. The
   standalone `python api.py` service remains supported.
@@ -37,7 +36,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.5`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.6`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -45,9 +44,43 @@ docker-compose -f docker-compose.truenas.yml up -d
   via `TRUENAS_POOL`.
 - After the first deploy, seed the sessions once (from a machine with a
   browser) and copy them to `/mnt/pool/VM/spotiflac/signed_sessions/`. The
-  worker refreshes them every 30 minutes, so later image rebuilds need no manual
-  session work as long as the volume is kept and the container is not stopped
-  for longer than the session lifetime.
+  worker refreshes them every 30 minutes, but the gateway still hard-caps a
+  session at ~24h. Install the workstation timer below so a new session is
+  created before the cap; without it downloads stop after ~24h.
+
+### Automatic session renewal (workstation timer)
+
+The bot has no browser, so a machine with Chromium must mint the new session.
+`scripts/session_keeper.py` checks the NAS status every 2h and re-seeds only
+when a required session is expired, within 1h of expiry, or at the gateway's
+24h cap. It writes the new session in a temporary directory, swaps it in
+atomically, then copies it to the NAS atomically; a failed challenge leaves the
+old session working.
+
+On the workstation (repo checkout, `.venv`, `chrome-taste`/Chromium on PATH):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp scripts/systemd/spoty-loop-sessions.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now spoty-loop-sessions.timer
+systemctl --user list-timers spoty-loop-sessions.timer
+```
+
+Check `~/.spotiflac/session_keeper.log` for the decisions and copies. The
+timer needs the workstation to be on at least once every ~24h; `Persistent=true`
+runs a missed check on the next boot. `loginctl enable-linger "$USER"` keeps
+the user timer running while you are not logged in.
+
+For a one-off renewal:
+
+```bash
+.venv/bin/python scripts/seed_sessions.py --data-dir ~/.spotiflac \
+  --extensions deezer,qobuz-web --force --non-interactive
+```
+
+The old session stays valid until the new one is exchanged; the script only
+replaces the file after a successful challenge.
 
 ### First 5.x migration (one time)
 
@@ -76,7 +109,8 @@ session file is keyed by the manifest's `appVersion`.  To update a provider,
 copy a newer `extensions/` directory and re-seed if that `appVersion` changed;
 do not rely on a runtime extension update.
 
-After that, `session_refresh.py` keeps the sessions alive and a plain
+After that, `session_refresh.py` keeps the sessions alive until the 24h cap,
+the workstation timer renews them, and a plain
 `docker compose -f docker-compose.truenas.yml pull && up -d` is enough for
 later image builds.
 
@@ -98,15 +132,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.5`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.6`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.5
-git push origin v1.2.5
-# docker-compose.truenas.yml already defaults to :1.2.5
+git tag v1.2.6
+git push origin v1.2.6
+# docker-compose.truenas.yml already defaults to :1.2.6
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC

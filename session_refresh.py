@@ -2,14 +2,15 @@
 """Refresh SpotiFLAC's signed gateway sessions (subprocess, no browser).
 
 SpotiFLAC 5.x downloads through JavaScript extensions that need a signed
-`zarz-v2` session.  A session lasts ~5 hours and can be refreshed over HTTP
-with its `session_secret`; no Turnstile/browser is involved.  This script is
-run periodically by the worker so a bot that is idle for a few hours does not
-wake up to an expired session.
+`zarz-v2` session.  A fresh session lasts ~6 hours and can be refreshed over
+HTTP with its `session_secret`; no Turnstile/browser is involved.  The
+gateway also enforces an absolute ~24h lifetime: the final refresh keeps the
+same expiry and sets `refresh_after == expires_at`.  This script stops
+refreshing at that point and reports `capped`; it never creates a session.
 
-It never creates a session: if one is missing or expired, it reports that and
-exits non-zero.  Creating the first session needs a browser and is a one-off
-operation (see `scripts/seed_sessions.py`).
+A session that is missing or expired is reported and exits non-zero.  New
+sessions need a browser (`scripts/seed_sessions.py` on a browser machine); the
+workstation-side `scripts/session_keeper.py` re-seeds before the 24h cap.
 
 Output is human-readable on stderr; exit codes:
   0  every required session is active (refreshed when due)
@@ -25,7 +26,7 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Installs the cross-process refresh lock (and the usual console/MB patches)
@@ -56,13 +57,29 @@ def _parse_time(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-# The gateway has been seen returning refresh_after == expires_at.  Waiting
-# for that is too late: the session must be renewed with a margin.
+# A normal session has refresh_after == expires_at - 2h.  The gateway also
+# enforces an absolute ~24h lifetime: when that is reached, the refresh
+# response keeps the same expiry and sets refresh_after == expires_at.
+# Refreshing again after that is both pointless and harmful — the gateway
+# eventually answers 401 SESSION_INVALID and SpotiFLAC clears the credentials
+# before the real expiry.
 _REFRESH_LEAD_S = 7200
+_FINAL_TOLERANCE_S = 60
+
+
+def _refresh_is_final(client) -> bool:
+    """True when the gateway says this expiry cannot be extended."""
+    expires_at = _parse_time(getattr(client, "expires_at", None))
+    refresh_at = _parse_time(getattr(client, "refresh_after", None))
+    if not expires_at or not refresh_at:
+        return False
+    return refresh_at >= expires_at - timedelta(seconds=_FINAL_TOLERANCE_S)
 
 
 def _refresh_due(client) -> bool:
     now = datetime.now(timezone.utc)
+    if _refresh_is_final(client):
+        return False
     expires_at = _parse_time(getattr(client, "expires_at", None))
     if expires_at and (expires_at - now).total_seconds() <= _REFRESH_LEAD_S:
         return True
@@ -89,6 +106,11 @@ async def _refresh_with_retry(client, attempts: int = 3) -> tuple[bool, str]:
             return True, ""
         if not client.authenticated:
             last_error = "refresh produced an expired session"
+        elif after and before and after == before:
+            # The gateway returned 200 with the same expiry: this is the
+            # absolute cap, not a transient failure.  Retrying only risks the
+            # 401 that clears the session before its real expiry.
+            return False, "gateway kept the current expiry (24h cap)"
         else:
             last_error = last_error or "refresh did not extend the expiry"
         if attempt + 1 < attempts:
@@ -121,22 +143,40 @@ async def _refresh_one(name: str, manifest_path: Path, root: Path, force: bool) 
                 "expires_at": getattr(client, "expires_at", None),
                 "error": "session missing or expired",
             }
-        if force or _refresh_due(client):
+        capped = _refresh_is_final(client)
+        if not capped and (force or _refresh_due(client)):
             log.info("%s: refreshing (expires %s)", name, client.expires_at)
             refreshed, error = await _refresh_with_retry(client)
             if not refreshed:
-                return {
-                    "name": name,
-                    "state": "error",
-                    "expires_at": getattr(client, "expires_at", None),
-                    "error": error or "refresh failed",
-                }
-        return {
+                after = _parse_time(getattr(client, "expires_at", None))
+                still_valid = (
+                    client.authenticated
+                    and after is not None
+                    and after > datetime.now(timezone.utc)
+                )
+                if still_valid and "24h cap" in error:
+                    # Keep the session until its real expiry; a forced
+                    # refresh at the cap would only trigger the 401 that
+                    # clears it early.
+                    capped = True
+                else:
+                    return {
+                        "name": name,
+                        "state": "error",
+                        "expires_at": getattr(client, "expires_at", None),
+                        "error": error or "refresh failed",
+                    }
+            else:
+                capped = _refresh_is_final(client)
+        result = {
             "name": name,
             "state": "active",
             "expires_at": getattr(client, "expires_at", None),
             "refresh_after": getattr(client, "refresh_after", None),
         }
+        if capped:
+            result["capped"] = True
+        return result
     except Exception as exc:  # noqa: BLE001 - report, never crash the keeper
         return {
             "name": name,
@@ -176,6 +216,8 @@ async def main_async(args) -> int:
     for result in results:
         state = result.get("state")
         line = f"{result['name']}: {state}"
+        if result.get("capped"):
+            line += " [24h cap]"
         if result.get("expires_at"):
             line += f" (expires {result['expires_at']})"
         if result.get("error"):
