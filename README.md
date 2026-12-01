@@ -114,9 +114,12 @@ python scripts/seed_sessions.py --data-dir ~/.spotiflac
 ```
 
 The worker checks/refreshes the sessions every 30 minutes from `session_refresh.py`
-(no browser); if a session is missing/expired it sends a Telegram warning.
-Sessions are per installation/extension version, so an extension update may
-require a fresh seed.
+(no browser), but the gateway hard-caps a session at ~24h. Run
+`scripts/session_keeper.py` on the browser machine, ideally from the
+`scripts/systemd/` user timer, to re-seed before the cap and copy the new JSON
+files to the server. If a session is missing/expired the worker sends a
+Telegram warning. Sessions are per installation/extension version, so an
+extension update may require a fresh seed.
 
 Provider order, quality, and download options go in `~/.spotiflac/config.json`.
 
