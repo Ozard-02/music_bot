@@ -82,6 +82,12 @@ For a one-off renewal:
 The old session stays valid until the new one is exchanged; the script only
 replaces the file after a successful challenge.
 
+On Hyprland the seeder forces Chromium through XWayland and installs a runtime
+window rule that moves its `spoty-sessions` class to `special:spoty`; the
+browser does not appear on the normal workspaces. If one provider's Turnstile
+fails, the keeper still copies the providers that succeeded and retries only
+the failed one on the next run.
+
 ### First 5.x migration (one time)
 
 The 5.x providers are JS extensions, so the volume needs both the current

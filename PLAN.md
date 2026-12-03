@@ -464,3 +464,17 @@ Implemented:
 - [x] systemd user timer installed on the workstation (`spoty-loop-sessions`).
 - [x] Full suite: 525 passed.
 - [ ] Tag v1.2.6 and deploy `ghcr.io/ozard-02/music_loop:1.2.6` to TrueNAS.
+
+### Phase 21 follow-up — visible solver window (2026-12-03)
+
+The workstation keeper's Chromium is deliberately non-headless (Cloudflare
+rejects headless), but Hyprland clamps the off-screen window onto the leftmost
+monitor, so tabs appeared while the timer was seeding.  Fixed with a runtime
+Hyprland rule: the solver is launched with `--class=spoty-sessions
+--ozone-platform=x11` and `hyprctl eval` moves that class to
+`special:spoty`; no config file is edited.  Also fixed the keeper's partial
+failure: if one provider's Turnstile fails, the successful provider is still
+copied, and only the failed one is retried next time.
+
+- [x] Hidden solver window verified: test Chromium stayed on `special:spoty`.
+- [x] Partial seed/copy verified by the 2026-12-03 keeper runs.

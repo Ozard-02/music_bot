@@ -35,6 +35,7 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -64,6 +65,57 @@ def _remaining_hours(client) -> float | None:
     return (expires - datetime.now(timezone.utc)).total_seconds() / 3600
 
 
+def _keep_solver_off_desktop() -> None:
+    """Hide the solver's real Chromium window on Hyprland.
+
+    SpotiFLAC deliberately runs a non-headless browser (Cloudflare challenges
+    headless ones) and tries to park it off-screen.  Hyprland clamps the
+    window onto the leftmost monitor, so it flashes on the user's desktop.
+    A runtime window rule sends the unique ``spoty-sessions`` class to the
+    ``special:spoty`` workspace, which is not visible from the normal
+    workspaces.  Nothing is written to the Hyprland config.
+    """
+    if os.environ.get("TS_DEBUG_VISIBLE", "").strip() == "1":
+        return
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return
+    if not shutil.which("hyprctl"):
+        return
+    rule = (
+        'hl.window_rule({ name = "spoty-sessions", '
+        'match = { class = "^spoty-sessions$" }, '
+        'workspace = "special:spoty" })'
+    )
+    try:
+        subprocess.run(
+            ["hyprctl", "eval", rule],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - cosmetic, keep seeding
+        print(f"could not install the Hyprland window rule: {exc}", file=sys.stderr)
+        return
+    try:
+        from SpotiFLAC.core import solver
+    except Exception as exc:  # noqa: BLE001 - cosmetic, keep seeding
+        print(f"could not import the browser solver: {exc}", file=sys.stderr)
+        return
+    if getattr(solver, "_spoty_loop_hidden_window", False):
+        return
+    original = solver.build_chromium_options
+
+    def _options(*, hidden: bool = True):
+        options, profile = original(hidden=hidden)
+        # XWayland honours --class and gives Hyprland a stable WM_CLASS.
+        options.add_argument("--class=spoty-sessions")
+        options.add_argument("--ozone-platform=x11")
+        return options, profile
+
+    solver.build_chromium_options = _options
+    solver._spoty_loop_hidden_window = True
+
+
 async def _manual_grant(client, non_interactive: bool) -> None:
     """Browser-independent fallback: open the challenge, paste the grant."""
     if non_interactive:
@@ -91,6 +143,7 @@ async def _manual_grant(client, non_interactive: bool) -> None:
 
 
 async def _authenticate(client, manual: bool, non_interactive: bool) -> None:
+    _keep_solver_off_desktop()
     if manual:
         await _manual_grant(client, non_interactive)
         return

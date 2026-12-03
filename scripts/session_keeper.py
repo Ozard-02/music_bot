@@ -17,6 +17,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -74,49 +75,57 @@ def _read_nas_status(nas: str) -> dict:
     return json.loads(result.stdout)
 
 
-def _needs_reseed(status: dict) -> tuple[bool, list[str]]:
+def _reseed_names(status: dict) -> tuple[list[str], list[str]]:
     now = datetime.now(timezone.utc)
     results = {
         str(item.get("name")): item
         for item in (status.get("results") or [])
         if isinstance(item, dict)
     }
+    names: list[str] = []
     reasons: list[str] = []
     for name in REQUIRED:
         item = results.get(name)
+        reason = ""
         if not item or item.get("state") != "active":
-            reasons.append(f"{name}: {item.get('state') if item else 'missing'}")
-            continue
-        if item.get("capped"):
-            reasons.append(f"{name}: 24h cap")
-            continue
-        expires = _parse(item.get("expires_at"))
-        refresh = _parse(item.get("refresh_after"))
-        if expires is None:
-            reasons.append(f"{name}: no expiry")
-            continue
-        if refresh is not None and refresh >= expires - timedelta(
-            seconds=CAP_TOLERANCE_S
-        ):
-            reasons.append(f"{name}: 24h cap")
-            continue
-        if (expires - now).total_seconds() <= NEAR_EXPIRY_S:
-            reasons.append(f"{name}: expires in <1h")
-    return bool(reasons), reasons
+            reason = f"{name}: {item.get('state') if item else 'missing'}"
+        elif item.get("capped"):
+            reason = f"{name}: 24h cap"
+        else:
+            expires = _parse(item.get("expires_at"))
+            refresh = _parse(item.get("refresh_after"))
+            if expires is None:
+                reason = f"{name}: no expiry"
+            elif refresh is not None and refresh >= expires - timedelta(
+                seconds=CAP_TOLERANCE_S
+            ):
+                reason = f"{name}: 24h cap"
+            elif (expires - now).total_seconds() <= NEAR_EXPIRY_S:
+                reason = f"{name}: expires in <1h"
+        if reason:
+            names.append(name)
+            reasons.append(reason)
+    return names, reasons
 
 
-def _active_files() -> list[Path]:
+def _needs_reseed(status: dict) -> tuple[bool, list[str]]:
+    names, reasons = _reseed_names(status)
+    return bool(names), reasons
+
+
+def _active_files(names: set[str] | None = None) -> list[Path]:
     from SpotiFLAC.core.signed_session_status import list_signed_sessions
 
     rows = list_signed_sessions(
         directory=DATA / "signed_sessions",
         ext_dir=DATA / "extensions",
     )
+    wanted = set(REQUIRED) if names is None else set(names)
     files: list[Path] = []
     for row in rows:
         if row.get("kind") != "gateway":
             continue
-        if not set(row.get("extensions") or []) & set(REQUIRED):
+        if not set(row.get("extensions") or []) & wanted:
             continue
         if row.get("state") not in ("active", "refresh_due"):
             continue
@@ -126,7 +135,7 @@ def _active_files() -> list[Path]:
     return files
 
 
-def _seed(extensions: str) -> None:
+def _seed(extensions: str) -> set[str]:
     env = os.environ.copy()
     env["PATH"] = str(Path.home() / ".local" / "bin") + os.pathsep + env.get("PATH", "")
     if not env.get("CHROME_PATH"):
@@ -152,14 +161,31 @@ def _seed(extensions: str) -> None:
         env=env,
         check=False,
     )
+    seeded: set[str] = set()
     for line in (result.stdout + result.stderr).splitlines():
         log("  " + line)
+        match = re.match(r"\s*(OK|FAIL)\s+([^:]+):", line)
+        if match and match.group(1) == "OK":
+            seeded.add(match.group(2).strip())
     if result.returncode != 0:
-        raise RuntimeError(f"seed_sessions.py exited {result.returncode}")
+        if not seeded:
+            raise RuntimeError(f"seed_sessions.py exited {result.returncode}")
+        log(
+            "partial seed; copying the successful providers: "
+            + ", ".join(sorted(seeded))
+        )
+    elif not seeded:
+        # The summary parser failed; the script exited 0, so trust its input.
+        seeded = {
+            item.strip()
+            for item in extensions.split(",")
+            if item.strip()
+        }
+    return seeded
 
 
-def _copy(nas: str, dest: str) -> None:
-    files = _active_files()
+def _copy(nas: str, dest: str, names: set[str]) -> None:
+    files = _active_files(names)
     if not files:
         raise RuntimeError("no active gateway session files to copy")
     for path in files:
@@ -219,7 +245,8 @@ def main() -> int:
         return 1
 
     checked = status.get("checked_at", "?")
-    need, reasons = _needs_reseed(status)
+    names, reasons = _reseed_names(status)
+    need = bool(names)
     log(f"NAS check {checked}: {'re-seed needed' if need else 'healthy'}"
         + (f" ({'; '.join(reasons)})" if reasons else ""))
     if not need and not args.force:
@@ -227,9 +254,20 @@ def main() -> int:
     if args.status_only:
         return 0
 
+    if args.force:
+        to_seed = [
+            item.strip()
+            for item in args.extensions.split(",")
+            if item.strip()
+        ]
+    else:
+        to_seed = names
+    if not to_seed:
+        return 0
+
     try:
-        _seed(args.extensions)
-        _copy(args.nas, args.dest)
+        seeded = _seed(",".join(to_seed))
+        _copy(args.nas, args.dest, seeded)
     except Exception as exc:  # noqa: BLE001 - systemd logs the failure
         log(f"ERROR {type(exc).__name__}: {exc}")
         return 1
