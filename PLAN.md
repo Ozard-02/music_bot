@@ -478,3 +478,19 @@ copied, and only the failed one is retried next time.
 
 - [x] Hidden solver window verified: test Chromium stayed on `special:spoty`.
 - [x] Partial seed/copy verified by the 2026-12-03 keeper runs.
+
+## Phase 22 — always-on keeper on cachyos (2026-12-03)
+
+The workstation timer is disabled; the keeper now runs on
+`cachyos.netbird.cloud` (up 24 days, Hyprland, linger enabled).
+
+- [x] User-space venv `/home/espo/spoty-keeper/venv` with SpotiFLAC 5.0.6,
+      pydoll 3.0.1 and Playwright; Chromium installed to
+      `~/.cache/ms-playwright/chromium-1255`.
+- [x] Copied the pinned extensions and scripts; both providers seeded
+      successfully from cachyos (deezer/qobuz active until 03:42/03:43Z).
+- [x] Systemd user timer `spoty-loop-sessions.timer` installed and active;
+      first service run read the NAS status and skipped correctly.
+- [x] Workstation timer stopped and disabled.
+- [ ] Optional: install Xvfb on cachyos so the keeper also works without a
+      logged-in Hyprland session.

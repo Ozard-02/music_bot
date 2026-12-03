@@ -166,3 +166,30 @@ with `RUN_API=1`, and ~40MiB on the host for the same code. The parent code is
 unchanged stdlib-only; the SpotiFLAC 5.x deps live in the download subprocess
 and are not resident at idle. The old ~89MiB single-process bot is still the
 reference ceiling.
+
+### Always-on keeper on cachyos.netbird.cloud
+
+The reference keeper now runs on the always-on CachyOS host instead of the
+desktop.  It is entirely user-space (no root):
+
+```bash
+# on cachyos, once
+python3 -m venv ~/spoty-keeper/venv
+~/spoty-keeper/venv/bin/pip install SpotiFLAC==5.0.6 pydoll-python==3.0.1 playwright
+~/spoty-keeper/venv/bin/playwright install chromium
+# copy scripts/seed_sessions.py, scripts/session_keeper.py and
+# ~/.spotiflac/extensions from the repo/desktop
+```
+
+The systemd user units are installed under `~/.config/systemd/user/` with
+`CHROME_PATH` pointing at Playwright's Chromium; the timer runs every 2h and
+`Persistent=true` catches a missed run after a reboot.  `loginctl
+enable-linger espo` keeps it active without a login.  The keeper reads the NAS
+`session_status.json`; it only starts a browser when a session is expired,
+within 1h of expiry, or at the 24h cap.
+
+The browser is real Chromium (Cloudflare rejects headless) but runs through
+XWayland on the `special:spoty` Hyprland workspace, so it never appears on the
+normal workspaces.  If the host may boot without a graphical login, install
+`xorg-server-xvfb` and run the keeper under `xvfb-run -a` instead; that removes
+the dependency on Hyprland entirely.
