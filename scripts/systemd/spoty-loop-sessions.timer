@@ -1,8 +1,8 @@
 [Unit]
-Description=Check SpotiLoop signed sessions every 2 hours
+Description=Check SpotiLoop signed sessions hourly
 
 [Timer]
-OnCalendar=*-*-* 00/2:15:00
+OnCalendar=*-*-* *:15:00
 Persistent=true
 RandomizedDelaySec=2m
 

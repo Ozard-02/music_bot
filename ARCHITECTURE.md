@@ -91,7 +91,7 @@ bot log is `~/.spotiflac/spoty_loop.log`.
 
 The bot never launches a browser.  The first session, and each renewal after
 the 24h cap, is created by `scripts/seed_sessions.py` on a browser machine.
-`scripts/session_keeper.py` runs there every 2h (systemd user timer), reads
+`scripts/session_keeper.py` runs there hourly (systemd user timer), reads
 the NAS `session_status.json`, re-seeds only when a session is expired, near
 expiry, or capped, and copies the new JSON files atomically into the NAS
 volume.

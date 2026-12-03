@@ -459,7 +459,7 @@ Implemented:
 - [x] The cross-process wrapper in `spotiflac_patch.py` uses the same rule.
 - [x] `scripts/seed_sessions.py --force --non-interactive` re-verifies in a
       temp dir with the live `install_id`, then swaps the new file atomically.
-- [x] `scripts/session_keeper.py` reads the NAS status every 2h and re-seeds
+- [x] `scripts/session_keeper.py` reads the NAS status hourly and re-seeds
       only when expired / <1h / capped, then copies both JSONs atomically.
 - [x] systemd user timer installed on the workstation (`spoty-loop-sessions`).
 - [x] Full suite: 525 passed.
