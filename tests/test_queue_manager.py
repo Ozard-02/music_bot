@@ -67,6 +67,17 @@ class TestQueueManager:
         assert item2["retries"] == 1
         assert item2["status"] == "running"
 
+    def test_defer_does_not_consume_a_retry(self, queue_manager: QueueManager):
+        qm = queue_manager
+        qm.enqueue_unique("link", "url")
+        item = qm.dequeue()
+        qm.defer(item["id"], 60)
+        row = qm.get_item(item["id"])
+        assert row["status"] == "queued"
+        assert row["retries"] == 0
+        assert row["retry_at"] is not None
+        assert row["started_at"] is None
+
     def test_requeue_multiple_times(self, queue_manager: QueueManager):
         qm = queue_manager
         qm.enqueue_unique("link", "url")

@@ -9,6 +9,7 @@ JSON-lines (progress/failure/result), applies the stall watchdog via
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -99,6 +100,36 @@ def is_permanent_failure(error: str | None) -> bool:
     if any(marker in text for marker in _TRANSIENT_ERROR_MARKERS):
         return False
     return any(marker in text for marker in _PERMANENT_ERROR_MARKERS)
+
+
+def verification_pause_seconds(error: str | None) -> int | None:
+    """The gateway's requested wait, if this is a verification pause.
+
+    SpotiFLAC reports e.g. ``verification paused after a failed attempt —
+    next try in 2 h 15 min``.  Retrying before that (as the worker used to do)
+    only extends the pause and eventually makes the track look permanently
+    failed.
+    """
+    if not error or "verification paused" not in str(error).lower():
+        return None
+    best = 0
+    for segment in re.findall(
+        r"next try in\s+([^;]+)", str(error), flags=re.IGNORECASE
+    ):
+        total = 0
+        for value, unit in re.findall(
+            r"(\d+)\s*(h|hour|m|min|s|sec)", segment, flags=re.IGNORECASE
+        ):
+            amount = int(value)
+            unit = unit.lower()
+            if unit.startswith("h"):
+                total += amount * 3600
+            elif unit.startswith("m"):
+                total += amount * 60
+            else:
+                total += amount
+        best = max(best, total)
+    return best or 3600
 
 
 def _session_summary(raw: bytes) -> dict:
@@ -565,9 +596,10 @@ class Worker:
         Returns (result_dict, display) or None when killed/crashed. A killed
         child's RSS is reclaimed — no leaked straggler threads by construction."""
         display = item["query"]
+        verification_pause = 0
 
         async def on_event(event: dict):
-            nonlocal display
+            nonlocal display, verification_pause
             kind = event.get("event")
             if kind == "progress":
                 status = f"{event.get('done', 0)}/{event.get('total', 0)} · Now: {event.get('title', '')}"
@@ -576,6 +608,17 @@ class Worker:
                 await asyncio.to_thread(self._queue.set_progress, item["id"], status)
             elif kind == "failure":
                 error = event.get("error")
+                pause = verification_pause_seconds(error)
+                if pause is not None:
+                    # Not a track failure: the gateway paused the whole
+                    # provider until a browser verification.  Do not feed the
+                    # give-up counter; let _handle_failure defer the item.
+                    verification_pause = max(verification_pause, pause)
+                    self._logger.warning(
+                        "#%d: gateway verification pause: %s",
+                        item["id"], error,
+                    )
+                    return
                 await asyncio.to_thread(
                     self._queue.log_failed_track,
                     item["id"],
@@ -607,6 +650,8 @@ class Worker:
             stall_timeout=cfg.get("stall_timeout", STALL_TIMEOUT),
             deadline=time.monotonic() + cfg.get("max_download_timeout", MAX_DOWNLOAD_TIMEOUT),
         )
+        if verification_pause and isinstance(result, dict):
+            result["verification_pause"] = verification_pause
 
         if reason in ("stall", "timeout"):
             return await self._kill_timeout(item, display, chat, reason)
@@ -659,6 +704,19 @@ class Worker:
         await self._safe_notify(_done_message(display, result, given_up), chat)
 
     async def _handle_failure(self, item: dict, display: str, result: dict, chat: int | None):
+        pause = int(result.get("verification_pause") or 0)
+        if pause:
+            # Wait for the gateway's pause (capped so the keeper's next seed
+            # can clear it), without consuming a queue/track retry.
+            delay = max(60, min(pause, 3600))
+            await asyncio.to_thread(self._queue.defer, item["id"], delay)
+            await self._safe_notify(
+                f"⏳ <b>{esc(display)}</b>\n"
+                f"  🔐 Gateway verification paused — retry in {delay // 60} min",
+                chat,
+            )
+            return
+
         gave_up = await asyncio.to_thread(
             self._queue.get_give_up_titles, item["id"], MAX_TRACK_RETRIES,
         )

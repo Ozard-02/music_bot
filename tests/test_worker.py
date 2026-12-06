@@ -8,7 +8,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from config import MAX_QUEUE_RETRIES, MAX_TRACK_RETRIES, RETRY_BACKOFF_BASE, SPOTIFY_BLOCK_PAUSE
-from worker import Worker, decide_failure, is_permanent_failure, session_alert
+from worker import (
+    Worker,
+    decide_failure,
+    is_permanent_failure,
+    session_alert,
+    verification_pause_seconds,
+)
 
 
 class TestPermanentFailure:
@@ -34,6 +40,31 @@ class TestPermanentFailure:
     ])
     def test_transient_or_unknown(self, error):
         assert not is_permanent_failure(error)
+
+
+class TestVerificationPause:
+    def test_minutes(self):
+        error = (
+            "All providers failed — ext:qobuz-web: verification paused after "
+            "a failed attempt — next try in 4 min; ext:deezer: same"
+        )
+        assert verification_pause_seconds(error) == 240
+
+    def test_hours_and_minutes_takes_the_max(self):
+        error = (
+            "All providers failed — ext:qobuz-web: verification paused after "
+            "a failed attempt — next try in 2 h 15 min; ext:deezer: "
+            "verification paused — next try in 2 h 14 min"
+        )
+        assert verification_pause_seconds(error) == 2 * 3600 + 15 * 60
+
+    def test_not_a_pause(self):
+        assert verification_pause_seconds("Connection reset by peer") is None
+        assert verification_pause_seconds(None) is None
+
+    def test_pause_without_time_defaults_to_hour(self):
+        error = "verification paused after a failed attempt"
+        assert verification_pause_seconds(error) == 3600
 
 
 class TestDecideFailure:

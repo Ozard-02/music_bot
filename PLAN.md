@@ -513,3 +513,17 @@ Fixed on the keeper side:
       the other provider's fresh session.
 - [x] Requeued #433 after a fresh seed + backoff clear: 23 MB FLAC + LRC
       downloaded; queue row `done`, `result_ok=1`.
+
+## Phase 24 — worker backoff + Docker autonomy attempt (2026-12-06)
+
+- [x] Worker now parses the gateway's `verification paused ... next try in X`
+      and defers the queue item with `queue.defer()` instead of logging the
+      track as failed.  A verification pause no longer consumes
+      `MAX_TRACK_RETRIES`/`MAX_QUEUE_RETRIES` or triggers the give-up loop.
+- [x] Regression tests for pause parsing and `defer()`; suite 530 passed.
+- [x] Tried a separate Docker keeper image (Chromium + Xvfb, one-shot, same
+      SpotiFLAC volume).  Turnstile failed in-container both hidden and with
+      `TS_DEBUG_VISIBLE=1`: Docker cannot pass the gateway challenge.  Do not
+      ship a broken keeper image.
+- [x] Keep the cachyos real-desktop keeper (proactive 5h + backoff clear).
+- [ ] Tag/deploy v1.2.7 with the worker fix.

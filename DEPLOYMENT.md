@@ -197,3 +197,9 @@ XWayland on the `special:spoty` Hyprland workspace, so it never appears on the
 normal workspaces.  If the host may boot without a graphical login, install
 `xorg-server-xvfb` and run the keeper under `xvfb-run -a` instead; that removes
 the dependency on Hyprland entirely.
+
+A separate one-shot Docker keeper (Chromium + Xvfb, sharing the SpotiFLAC
+volume) was tested: the gateway's Turnstile fails in-container, even with the
+window kept visible.  Docker alone cannot mint a session with the current
+solver; the keeper must run on a real desktop compositor.  The reference host
+is cachyos; keep the bot image Chromium-free.

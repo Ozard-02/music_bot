@@ -2,7 +2,7 @@
 
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 
@@ -210,6 +210,25 @@ class QueueManager:
                         "UPDATE queue SET status='queued', retries=retries+1, retry_at=NULL, progress=NULL WHERE id=?",
                         (item_id,),
                     )
+
+    def defer(self, item_id: int, delay: float):
+        """Put an item back in the queue after `delay` without counting a retry.
+
+        Used while the gateway is paused for browser verification: it is not
+        the track's fault, so it must not consume MAX_QUEUE_RETRIES or
+        MAX_TRACK_RETRIES.
+        """
+        with self._lock:
+            conn = self._connect()
+            with conn:
+                retry_at = datetime.now(timezone.utc) + timedelta(
+                    seconds=max(0.0, float(delay))
+                )
+                conn.execute(
+                    "UPDATE queue SET status='queued', retry_at=?, error=NULL, "
+                    "progress=NULL, started_at=NULL, completed_at=NULL WHERE id=?",
+                    (retry_at.isoformat(), item_id),
+                )
 
     def get_next_retry_at(self, user_id: int | None = None) -> datetime | None:
         """Return the earliest retry_at of queued items, or None."""
