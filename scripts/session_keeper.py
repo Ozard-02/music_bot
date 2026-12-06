@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Renew the signed sessions before the gateway's 24h cap and copy them to NAS.
 
-Run this on the workstation that has Chromium (`chrome-taste`), not in the bot
-container.  The bot only refreshes; it cannot create a session without a
-browser.  This keeper checks the bot's persisted `session_status.json` and
-re-seeds only when a required session is expired, near expiry, or at the
-gateway's cap (`refresh_after == expires_at`).  The new files are swapped in
-atomically, then copied to the NAS with the same atomic write.
+Run this on a browser host (the reference is cachyos.netbird.cloud, with
+Playwright Chromium), not in the bot container.  The bot only refreshes; it
+cannot create a session without a browser.  This keeper checks the bot's persisted `session_status.json` and
+re-seeds when a required session is expired, near expiry, at the gateway's cap
+(`refresh_after == expires_at`), when the gateway has paused verification, or
+proactively every 5h.  The gateway can demand a fresh browser verification for
+downloads hours before the 24h cap; the proactive seed keeps the bot ahead of
+it.  The new files are swapped in atomically, copied to the NAS with the same
+atomic write, and the gateway's auth-backoff file is cleared.
 
 Install the systemd user timer from `scripts/systemd/` (see DEPLOYMENT.md).
 """
@@ -33,6 +36,11 @@ DEFAULT_DEST = "/mnt/TB2/VM/spotiflac/signed_sessions"
 REQUIRED = ("deezer", "qobuz-web")
 NEAR_EXPIRY_S = 3600
 CAP_TOLERANCE_S = 60
+# The gateway can demand a fresh browser verification for downloads long
+# before the session's 24h cap (observed after ~8h).  Re-seed proactively so
+# the bot never reaches that state.
+PROACTIVE_SEED_S = 5 * 3600
+BACKOFF_GLOB = "/mnt/TB2/VM/spotiflac/signed_sessions/.zarz-v2-*.auth-backoff.json"
 
 
 def _stamp() -> str:
@@ -73,6 +81,66 @@ def _read_nas_status(nas: str) -> dict:
             f"cannot read NAS session status: {result.stderr.strip()[:300]}"
         )
     return json.loads(result.stdout)
+
+
+def _last_seed_time() -> datetime | None:
+    """mtime of the newest local gateway session file (when we last seeded)."""
+    from SpotiFLAC.core.signed_session_status import list_signed_sessions
+
+    rows = list_signed_sessions(
+        directory=DATA / "signed_sessions",
+        ext_dir=DATA / "extensions",
+    )
+    times: list[float] = []
+    for row in rows:
+        if row.get("kind") != "gateway":
+            continue
+        if not set(row.get("extensions") or []) & set(REQUIRED):
+            continue
+        path = DATA / "signed_sessions" / f"{row['key']}.json"
+        try:
+            times.append(path.stat().st_mtime)
+        except OSError:
+            pass
+    if not times:
+        return None
+    return datetime.fromtimestamp(max(times), timezone.utc)
+
+
+def _nas_backoff_remaining(nas: str) -> float:
+    """Seconds left on the gateway's authentication pause, or 0."""
+    script = (
+        f"for f in {BACKOFF_GLOB}; do "
+        '[ -f "$f" ] && cat "$f" && echo; done'
+    )
+    result = subprocess.run(
+        ["ssh", nas, "sh", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode != 0:
+        return 0.0
+    now = datetime.now(timezone.utc).timestamp()
+    remaining = 0.0
+    for line in result.stdout.splitlines():
+        try:
+            data = json.loads(line)
+            remaining = max(remaining, float(data.get("not_before") or 0) - now)
+        except (ValueError, TypeError):
+            continue
+    return max(0.0, remaining)
+
+
+def _clear_backoff(nas: str) -> None:
+    subprocess.run(
+        ["ssh", nas, "sh", "-c", f"rm -f {BACKOFF_GLOB}"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
 
 
 def _reseed_names(status: dict) -> tuple[list[str], list[str]]:
@@ -246,6 +314,24 @@ def main() -> int:
 
     checked = status.get("checked_at", "?")
     names, reasons = _reseed_names(status)
+    backoff = _nas_backoff_remaining(args.nas)
+    last = _last_seed_time()
+    proactive = last is None or (
+        datetime.now(timezone.utc) - last
+    ).total_seconds() >= PROACTIVE_SEED_S
+    if backoff > 0:
+        for name in REQUIRED:
+            if name not in names:
+                names.append(name)
+        reasons.append(f"gateway verification paused ({int(backoff)}s)")
+    if proactive:
+        for name in REQUIRED:
+            if name not in names:
+                names.append(name)
+        reasons.append(
+            "proactive seed"
+            + (f" (last {last.isoformat()})" if last else " (no local session)")
+        )
     need = bool(names)
     log(f"NAS check {checked}: {'re-seed needed' if need else 'healthy'}"
         + (f" ({'; '.join(reasons)})" if reasons else ""))
@@ -268,6 +354,8 @@ def main() -> int:
     try:
         seeded = _seed(",".join(to_seed))
         _copy(args.nas, args.dest, seeded)
+        _clear_backoff(args.nas)
+        log("cleared the gateway auth backoff (if any)")
     except Exception as exc:  # noqa: BLE001 - systemd logs the failure
         log(f"ERROR {type(exc).__name__}: {exc}")
         return 1

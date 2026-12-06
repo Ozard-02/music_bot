@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import glob
 import json
 import os
 import shutil
@@ -77,6 +78,18 @@ def _keep_solver_off_desktop() -> None:
     """
     if os.environ.get("TS_DEBUG_VISIBLE", "").strip() == "1":
         return
+    # systemd user services and plain ssh shells do not always carry the
+    # Hyprland variables; discover the live socket instead.
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        sockets = sorted(
+            glob.glob(f"/run/user/{os.getuid()}/hypr/*/.socket.sock")
+        )
+        if sockets:
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = Path(sockets[0]).parent.name
+    if not os.environ.get("DISPLAY") and os.path.exists("/tmp/.X11-unix/X0"):
+        os.environ["DISPLAY"] = ":0"
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return
     if not shutil.which("hyprctl"):
@@ -107,9 +120,10 @@ def _keep_solver_off_desktop() -> None:
 
     def _options(*, hidden: bool = True):
         options, profile = original(hidden=hidden)
-        # XWayland honours --class and gives Hyprland a stable WM_CLASS.
         options.add_argument("--class=spoty-sessions")
-        options.add_argument("--ozone-platform=x11")
+        if os.environ.get("DISPLAY"):
+            # XWayland honours --class and gives Hyprland a stable WM_CLASS.
+            options.add_argument("--ozone-platform=x11")
         return options, profile
 
     solver.build_chromium_options = _options

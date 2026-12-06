@@ -48,12 +48,16 @@ docker-compose -f docker-compose.truenas.yml up -d
   session at ~24h. Install the workstation timer below so a new session is
   created before the cap; without it downloads stop after ~24h.
 
-### Automatic session renewal (workstation timer)
+### Automatic session renewal (browser-host timer)
 
 The bot has no browser, so a machine with Chromium must mint the new session.
-`scripts/session_keeper.py` checks the NAS status hourly and re-seeds only
-when a required session is expired, within 1h of expiry, or at the gateway's
-24h cap. It writes the new session in a temporary directory, swaps it in
+`scripts/session_keeper.py` checks the NAS status hourly and re-seeds when a
+required session is expired, within 1h of expiry, at the gateway's 24h cap, or
+proactively every 5h.  The proactive seed matters: the gateway can demand a
+fresh browser verification for downloads hours before the cap (observed after
+~8h), and a failed verification clears the session and writes an
+`.auth-backoff` pause.  The keeper also clears that pause after copying a new
+session.  It writes the new session in a temporary directory, swaps it in
 atomically, then copies it to the NAS atomically; a failed challenge leaves the
 old session working.
 

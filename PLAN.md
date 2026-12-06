@@ -494,3 +494,22 @@ The workstation timer is disabled; the keeper now runs on
 - [x] Workstation timer stopped and disabled.
 - [ ] Optional: install Xvfb on cachyos so the keeper also works without a
       logged-in Hyprland session.
+
+## Phase 23 — gateway download verification pause (2026-12-06)
+
+The last track (#433, "Feet Don't Fail Me Now") was not downloaded even though
+`session_status.json` said both sessions were active.  The gateway returned
+`428 VERIFY_REQUIRED` on the download request; SpotiFLAC cleared the session and
+a failed in-container Turnstile attempt wrote a 2h15m `.auth-backoff` file.  The
+worker retried every ~1 min, escalating the pause, and gave the track up.
+
+Fixed on the keeper side:
+
+- [x] Proactive browser seed every 5h (the gateway demanded download
+      verification ~8.5h after the previous seed, well before the 24h cap).
+- [x] Read the gateway `.auth-backoff` file from the NAS and seed immediately
+      when it is active; clear it after a successful copy.
+- [x] Partial seed/copy: one provider's Turnstile failure no longer discards
+      the other provider's fresh session.
+- [x] Requeued #433 after a fresh seed + backoff clear: 23 MB FLAC + LRC
+      downloaded; queue row `done`, `result_ok=1`.
