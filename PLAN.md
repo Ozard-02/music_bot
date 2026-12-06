@@ -526,4 +526,4 @@ Fixed on the keeper side:
       `TS_DEBUG_VISIBLE=1`: Docker cannot pass the gateway challenge.  Do not
       ship a broken keeper image.
 - [x] Keep the cachyos real-desktop keeper (proactive 5h + backoff clear).
-- [ ] Tag/deploy v1.2.7 with the worker fix.
+- [x] Tag/deploy v1.2.7 with the worker fix (NAS running 1.2.7, build 6fe3b0e).
