@@ -12,6 +12,7 @@ from worker import (
     Worker,
     decide_failure,
     is_permanent_failure,
+    keeper_alert,
     session_alert,
     verification_pause_seconds,
 )
@@ -233,8 +234,7 @@ class TestWorkerProcess:
         assert item_from_db["retries"] == 1
         assert item_from_db["retry_at"] is not None
 
-        msg = bot.call_args[0][0]
-        assert "Re-queued" in msg
+        bot.assert_not_awaited()  # routine requeues are deliberately silent
 
     @pytest.mark.asyncio
     async def test_track_gives_up_after_max_attempts(self, worker, bot):
@@ -280,8 +280,7 @@ class TestWorkerProcess:
 
         s = qm.get_status()
         assert s["queued"] == 1
-        msg = bot.call_args[0][0]
-        assert "Re-queued" in msg
+        bot.assert_not_awaited()  # routine requeues are deliberately silent
 
     @pytest.mark.asyncio
     async def test_max_retries_permanent_fail(self, worker, bot):
@@ -513,6 +512,24 @@ class TestSessionKeeper:
             "tidal-web,deezer",
             "tidal-web,deezer",
         )
+
+
+class TestKeeperAlert:
+    def test_one_failure_is_silent(self):
+        assert keeper_alert({"consecutive_failures": 1}) is None
+
+    def test_two_failures_alert(self):
+        msg = keeper_alert({
+            "consecutive_failures": 2,
+            "providers": ["deezer"],
+            "last_error": "Turnstile token not obtained",
+        })
+        assert "Session keeper is failing" in msg
+        assert "deezer" in msg
+        assert "Turnstile" in msg
+
+    def test_recovered_is_silent(self):
+        assert keeper_alert({"consecutive_failures": 0}) is None
 
 
 class TestSessionAlert:

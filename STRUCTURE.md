@@ -8,6 +8,7 @@ spoty_loop/
 ├── deezer_search.py     # Public Deezer search, stdlib only (front end)
 ├── spotify_credentials.py # Telegram-managed Spotify creds (front ends; stdlib)
 ├── telegram_client.py   # raw Bot API client on http.client keep-alive conns (front end)
+├── notifications.py     # durable SQLite outbox + background retry (front end; stdlib)
 ├── worker.py            # job orchestration + stream_job IPC loop (spawn, JSON-lines, watchdog) (front end)
 ├── queue_manager.py     # SQLite queue (front ends; stdlib-only, WAL + busy timeout)
 ├── resolver.py          # input parsing only (front end; no SpotiFLAC/difflib)

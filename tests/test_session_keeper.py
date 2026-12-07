@@ -57,3 +57,20 @@ def test_near_expiry_needs_reseed():
     )
     assert need is True
     assert any("<1h" in reason for reason in reasons)
+
+
+def test_failure_state_and_recovery(tmp_path, monkeypatch):
+    import scripts.session_keeper as keeper
+
+    monkeypatch.setattr(keeper, "DATA", tmp_path)
+    monkeypatch.setattr(keeper, "STATE", tmp_path / "keeper_state.json")
+
+    first = keeper._record_failure(["deezer"], "turnstile failed")
+    assert first["consecutive_failures"] == 1
+    second = keeper._record_failure(["deezer", "qobuz-web"], "turnstile failed")
+    assert second["consecutive_failures"] == 2
+    assert second["providers"] == ["deezer", "qobuz-web"]
+
+    recovered = keeper._record_success()
+    assert recovered["consecutive_failures"] == 0
+    assert recovered["providers"] == []

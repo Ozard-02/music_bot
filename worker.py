@@ -30,6 +30,7 @@ from config import (
     SESSION_REFRESH_INTERVAL,
     SESSION_REFRESH_SCRIPT,
     WORKER_IDLE_POLL_MAX,
+    data_dir,
     esc,
     file_log_path,
 )
@@ -130,6 +131,30 @@ def verification_pause_seconds(error: str | None) -> int | None:
                 total += amount
         best = max(best, total)
     return best or 3600
+
+
+def keeper_alert(status: dict) -> str | None:
+    """Telegram alert when the browser keeper has failed twice in a row."""
+    try:
+        failures = int(status.get("consecutive_failures") or 0)
+    except (TypeError, ValueError):
+        return None
+    if failures < 2:
+        return None
+    providers = [str(item) for item in (status.get("providers") or [])]
+    error = str(status.get("last_error") or "")[:300]
+    lines = [
+        "⚠️ <b>Session keeper is failing</b>",
+        f"  Renewal failed {failures} times in a row"
+        + (": <code>" + esc(", ".join(providers)) + "</code>" if providers else ""),
+    ]
+    if error:
+        lines.append("  " + esc(error))
+    lines.append(
+        "  Downloads may stop when the current session expires; check "
+        "<code>session_keeper.log</code> on cachyos."
+    )
+    return "\n".join(lines)
 
 
 def _session_summary(raw: bytes) -> dict:
@@ -248,7 +273,15 @@ def _done_message(display: str, result: dict, given_up: int) -> str:
     if given_up:
         parts.append(f"❌ {given_up} given up")
     msg = f"✅ <b>{esc(display)}</b>\n  {' | '.join(parts)}"
-    if given_up:
+    titles: list[str] = []
+    for _track_id, title, _error in result.get("failed_tracks", []):
+        if title and title not in titles:
+            titles.append(title)
+    if titles:
+        msg += "\n  " + "\n  ".join(f"❌ {esc(t)}" for t in titles[:3])
+        if len(titles) > 3:
+            msg += f"\n  … +{len(titles) - 3} other failed"
+    elif given_up:
         # Not every give-up is the retry limit: a permanent provider failure
         # gives up on the first attempt, so do not claim a specific count.
         msg += "\n  🧊 Tracks gave up"
@@ -367,6 +400,7 @@ class Worker:
         self._paused_until = 0.0  # monotonic; set when Spotify blocks us
         self._session_warned = False
         self._cap_warned = False
+        self._keeper_warned = False
 
     async def run(self):
         self._logger.info("Worker started (max_parallel=%d)", self._max_parallel)
@@ -474,7 +508,26 @@ class Worker:
         """
         while not self._shutdown:
             await self._refresh_sessions()
+            await self._check_keeper_status()
             await asyncio.sleep(SESSION_REFRESH_INTERVAL)
+
+    async def _check_keeper_status(self) -> None:
+        """Relay the browser keeper's consecutive failures to Telegram."""
+        path = data_dir() / "keeper_status.json"
+        try:
+            status = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._keeper_warned = False
+            return
+        alert = keeper_alert(status)
+        if not alert:
+            self._keeper_warned = False
+            return
+        if self._keeper_warned:
+            return
+        self._keeper_warned = True
+        self._logger.warning("Session keeper failing: %s", status)
+        await self._safe_notify(alert, self._chat_id)
 
     def _session_extension_names(self) -> tuple[str, str]:
         """Map the configured services to extension ids + the required ones."""
@@ -707,13 +760,13 @@ class Worker:
         pause = int(result.get("verification_pause") or 0)
         if pause:
             # Wait for the gateway's pause (capped so the keeper's next seed
-            # can clear it), without consuming a queue/track retry.
+            # can clear it), without consuming a queue/track retry.  Do not
+            # notify: this is routine session maintenance, not a user error.
             delay = max(60, min(pause, 3600))
             await asyncio.to_thread(self._queue.defer, item["id"], delay)
-            await self._safe_notify(
-                f"⏳ <b>{esc(display)}</b>\n"
-                f"  🔐 Gateway verification paused — retry in {delay // 60} min",
-                chat,
+            self._logger.info(
+                "#%d: deferred for %ds pending session verification",
+                item["id"], delay,
             )
             return
 
@@ -735,6 +788,13 @@ class Worker:
                 msg = f"❌ <b>{esc(display)}</b>\n  ⏰ In queue over 24h — gave up"
             else:
                 msg = f"❌ <b>{esc(display)}</b>\n  ❌ Failed after {MAX_QUEUE_RETRIES} retries"
+            details = []
+            for _track_id, title, error in result.get("failed_tracks", [])[:3]:
+                details.append(
+                    f"  ❌ {esc(title)}: {esc(str(error)[:160])}"
+                )
+            if details:
+                msg += "\n" + "\n".join(details)
             await self._safe_notify(msg, chat)
             return
 
@@ -745,10 +805,15 @@ class Worker:
         delay = max(decision.detail, SPOTIFY_BLOCK_PAUSE) if blocked else decision.detail
         await asyncio.to_thread(self._queue.requeue, item["id"], delay)
         when = f"retry in {delay}s" if delay > 0 else "retrying now"
-        msg = (
-            f"🔄 <b>{esc(display)}</b>\n  {_result_summary(result)}\n"
-            f"  🔄 Re-queued (#{item['id']}, retry {retries + 1}/{MAX_QUEUE_RETRIES}, {when})"
+        self._logger.info(
+            "#%d: re-queued (retry %d/%d, %s)",
+            item["id"], retries + 1, MAX_QUEUE_RETRIES, when,
         )
         if blocked:
-            msg += f"\n  🛑 Spotify is rate-limiting us — queue paused for {SPOTIFY_BLOCK_PAUSE // 60} min"
-        await self._safe_notify(msg, chat)
+            # Rate limits are actionable; routine requeues are not.
+            msg = (
+                f"🛑 <b>{esc(display)}</b>\n  {_result_summary(result)}\n"
+                f"  Spotify is rate-limiting us — queue paused for "
+                f"{SPOTIFY_BLOCK_PAUSE // 60} min"
+            )
+            await self._safe_notify(msg, chat)

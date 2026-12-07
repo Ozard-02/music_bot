@@ -527,3 +527,18 @@ Fixed on the keeper side:
       ship a broken keeper image.
 - [x] Keep the cachyos real-desktop keeper (proactive 5h + backoff clear).
 - [x] Tag/deploy v1.2.7 with the worker fix (NAS running 1.2.7, build 6fe3b0e).
+
+## Phase 25 — reliable and quieter notifications (2026-12-07)
+
+- [x] `notifications.py`: SQLite outbox for failed Telegram sends; retries with
+      exponential backoff and survives restarts.
+- [x] `telegram_client.send_message` retries transient failures, queues the
+      message, and drops only non-retryable API errors.
+- [x] Less noise: routine requeues and gateway verification pauses are silent;
+      final done/fail, Spotify pauses, session and keeper alerts remain.
+- [x] Richer final messages: failed track titles/errors in done/failure
+      notifications.
+- [x] Keeper publishes `keeper_status.json` (consecutive failures/providers/
+      last error); the bot alerts after two consecutive failures.
+- [x] Tests: 539 passed.
+- [ ] Tag/deploy v1.2.8.

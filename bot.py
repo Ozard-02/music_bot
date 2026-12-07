@@ -24,6 +24,7 @@ from playlists import create_empty, empty_playlist
 from queue_manager import QueueManager
 import spotify_credentials as spotify_creds
 from resolver import parse_inputs, format_help
+from notifications import NotificationOutbox
 from telegram_client import TelegramClient
 from worker import Worker, stream_job
 
@@ -118,7 +119,14 @@ def _format_duration(seconds: float) -> str:
 
 class Bot:
     def __init__(self, token: str, qm: QueueManager, cfg: dict, logger: logging.Logger):
-        self._client = TelegramClient(token, logger)
+        self._outbox: NotificationOutbox | None = None
+        try:
+            self._outbox = NotificationOutbox(
+                Path(qm.db_path).with_name("notifications.db")
+            )
+        except Exception as exc:  # noqa: BLE001 - notifications must not stop the bot
+            logger.warning("Could not open the notification outbox: %s", exc)
+        self._client = TelegramClient(token, logger, outbox=self._outbox)
         self._qm = qm
         self._cfg = cfg
         self._logger = logger
@@ -816,11 +824,52 @@ class Bot:
     async def _notify(self, text: str, chat_id: int | None = None) -> None:
         await self._client.send_message(chat_id or self._chat_id, text)
 
+    async def _flush_outbox(self) -> None:
+        """Deliver notifications that failed earlier; survives restarts."""
+        if self._outbox is None:
+            return
+        while True:
+            try:
+                due = await asyncio.to_thread(self._outbox.due)
+                for row in due:
+                    try:
+                        await self._client.send_message(
+                            row["chat_id"],
+                            row["text"],
+                            enqueue=False,
+                            raise_on_error=True,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - keep the outbox alive
+                        attempts = int(row.get("attempts") or 0) + 1
+                        retryable = bool(getattr(exc, "retryable", True))
+                        if not retryable or attempts >= 8:
+                            await asyncio.to_thread(
+                                self._outbox.drop, row["id"]
+                            )
+                            self._logger.warning(
+                                "Dropping notification %s after %d attempts: %s",
+                                row["id"], attempts, exc,
+                            )
+                        else:
+                            delay = min(30 * 2 ** (attempts - 1), 3600)
+                            await asyncio.to_thread(
+                                self._outbox.mark_failed,
+                                row["id"], delay, str(exc),
+                            )
+                    else:
+                        await asyncio.to_thread(
+                            self._outbox.mark_sent, row["id"]
+                        )
+            except Exception as exc:  # noqa: BLE001 - never kill the bot
+                self._logger.warning("Notification outbox flush failed: %s", exc)
+            await asyncio.sleep(30)
+
     async def run(self):
         logger = self._logger
         worker = Worker(self._qm, self._notify, self._chat_id, self._cfg, logger, self._wake_event)
         self._worker = worker
         worker_task = asyncio.create_task(worker.run())
+        outbox_task = asyncio.create_task(self._flush_outbox())
         logger.info("Bot starting...")
         try:
             while True:
@@ -832,12 +881,14 @@ class Bot:
                     except Exception as e:
                         logger.exception("Update handling error: %s", e)
         finally:
+            outbox_task.cancel()
             await worker.shutdown()
             worker_task.cancel()
-            try:
-                await worker_task
-            except asyncio.CancelledError:
-                pass
+            for task in (outbox_task, worker_task):
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
 
 def main() -> None:

@@ -31,6 +31,7 @@ SEED = ROOT / "scripts" / "seed_sessions.py"
 DATA = Path.home() / ".spotiflac"
 LOG = DATA / "session_keeper.log"
 LOCK = DATA / "session_keeper.lock"
+STATE = DATA / "keeper_state.json"
 DEFAULT_NAS = "truenas"
 DEFAULT_DEST = "/mnt/TB2/VM/spotiflac/signed_sessions"
 REQUIRED = ("deezer", "qobuz-web")
@@ -141,6 +142,72 @@ def _clear_backoff(nas: str) -> None:
         timeout=30,
         check=False,
     )
+
+
+def _read_state() -> dict:
+    try:
+        data = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_state(state: dict) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, STATE)
+
+
+def _record_failure(providers: list[str], error: str) -> dict:
+    state = _read_state()
+    failures = int(state.get("consecutive_failures") or 0) + 1
+    state = {
+        "consecutive_failures": failures,
+        "providers": sorted({str(item) for item in providers}),
+        "last_error": str(error)[:500],
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_state(state)
+    return state
+
+
+def _record_success() -> dict:
+    state = {
+        "consecutive_failures": 0,
+        "providers": [],
+        "last_error": "",
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_state(state)
+    return state
+
+
+def _publish_status(nas: str, dest: str, state: dict) -> None:
+    """Write keeper_status.json on the NAS for the bot's Telegram alert."""
+    target = str(Path(dest).parent / "keeper_status.json")
+    payload = json.dumps(state, indent=2)
+    try:
+        result = subprocess.run(
+            [
+                "ssh", nas,
+                f"cat > {target}.tmp && chmod 644 {target}.tmp && "
+                f"mv {target}.tmp {target}",
+            ],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if result.returncode != 0:
+            log(
+                "could not publish keeper_status.json: "
+                + (result.stderr or "").strip()[:300]
+            )
+    except Exception as exc:  # noqa: BLE001 - alert publication is best effort
+        log(f"could not publish keeper_status.json: {exc}")
 
 
 def _reseed_names(status: dict) -> tuple[list[str], list[str]]:
@@ -353,12 +420,32 @@ def main() -> int:
 
     try:
         seeded = _seed(",".join(to_seed))
-        _copy(args.nas, args.dest, seeded)
-        _clear_backoff(args.nas)
-        log("cleared the gateway auth backoff (if any)")
     except Exception as exc:  # noqa: BLE001 - systemd logs the failure
+        state = _record_failure(to_seed, f"{type(exc).__name__}: {exc}")
+        _publish_status(args.nas, args.dest, state)
         log(f"ERROR {type(exc).__name__}: {exc}")
         return 1
+
+    failed = sorted(set(to_seed) - set(seeded))
+    if failed:
+        state = _record_failure(failed, "seed incomplete")
+    else:
+        state = _record_success()
+
+    try:
+        _copy(args.nas, args.dest, seeded)
+        _clear_backoff(args.nas)
+    except Exception as exc:  # noqa: BLE001 - systemd logs the failure
+        if not failed:
+            state = _record_failure(to_seed, f"copy failed: {exc}")
+        _publish_status(args.nas, args.dest, state)
+        log(f"ERROR {type(exc).__name__}: {exc}")
+        return 1
+
+    _publish_status(args.nas, args.dest, state)
+    log("cleared the gateway auth backoff (if any)")
+    if failed:
+        log("partial seed; failed providers: " + ", ".join(failed))
     log("done")
     return 0
 

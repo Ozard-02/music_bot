@@ -13,6 +13,10 @@ class QueueManager:
         self._conn: sqlite3.Connection | None = None
         self._init_db()
 
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
     def _connect(self):
         if self._conn is None:
             self._conn = sqlite3.connect(self._db_path, check_same_thread=False)

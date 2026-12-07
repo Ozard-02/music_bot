@@ -46,6 +46,7 @@ target predates this stack; the hard rule is still "well under the old 89MiB".
 | Module | Role |
 |--------|------|
 | `telegram_client.py` | Raw Telegram Bot API client on `http.client` with two persistent keep-alive connections (one for the long-poll, one locked-shared for sends) |
+| `notifications.py` | Durable SQLite notification outbox; failed sends are retried in the background and survive restarts |
 | `bot.py` | Message dispatch, command handlers, allowlist, main loop |
 | `api.py` | HTTP API for Laila: health/search/queue/cover, Bearer auth, CORS allowlist, Deezer search cache + single-flight; standalone process or `RUN_API` daemon thread in the bot |
 | `deezer_search.py` | Stdlib Deezer client: three parallel public-API searches, normalised results, no credentials |
@@ -56,6 +57,15 @@ target predates this stack; the hard rule is still "well under the old 89MiB".
 | `library.py` | Library paths (user folders, per-user output dir) |
 | `playlists.py` | Local `.m3u8` create/empty helpers; no Telegram or SpotiFLAC imports |
 | `track_utils.py` | Filename/path sanitization; `TrackMetadata` imported `TYPE_CHECKING` only |
+
+### Notification policy
+
+Telegram delivery is at-least-once: `send_message` retries a transient failure,
+then writes the text to `notifications.db`; `bot._flush_outbox()` retries it in
+the background and across restarts.  Routine requeues and gateway verification
+pauses are silent; the user gets the final result, real failures, Spotify
+rate-limit pauses, session problems, and a keeper alert after two consecutive
+failed renewals.
 
 ### Subprocesses (SpotiFLAC; spawned per job)
 | Module | Role |
@@ -224,6 +234,9 @@ so overlap protection moves to **`fcntl.flock` lockfiles**:
   (one useless HTTPS request per job).
 - Session keeper: one tiny refresh subprocess every 30 minutes (three HMAC-signed
   POSTs); no browser and no polling.
+- Notification outbox: one SELECT every 30s; a failed send is retried with
+  exponential backoff, so a Telegram outage does not lose final results or
+  session/keeper alerts.
 - QueueManager: one persistent SQLite connection, no polling.
 - `gc.freeze()` after startup imports + API thread: permanent objects are
   never rescanned.

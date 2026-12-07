@@ -36,7 +36,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.7`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.8`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -142,15 +142,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.7`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.8`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.7
-git push origin v1.2.7
-# docker-compose.truenas.yml already defaults to :1.2.7
+git tag v1.2.8
+git push origin v1.2.8
+# docker-compose.truenas.yml already defaults to :1.2.8
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC
@@ -203,3 +203,13 @@ volume) was tested: the gateway's Turnstile fails in-container, even with the
 window kept visible.  Docker alone cannot mint a session with the current
 solver; the keeper must run on a real desktop compositor.  The reference host
 is cachyos; keep the bot image Chromium-free.
+
+### Notifications
+
+The bot sends final results, real failures, Spotify rate-limit pauses, session
+problems and keeper failures.  Routine requeues and gateway verification pauses
+are deliberately silent.  `send_message` retries transient failures and then
+stores the message in `~/.spotiflac/notifications.db`; `bot.py` retries the
+outbox every 30s, so a Telegram connection reset or restart does not lose the
+final result.  The cachyos keeper publishes `keeper_status.json` on the same
+volume; after two consecutive failed renewals the bot sends a Telegram alert.

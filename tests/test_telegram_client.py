@@ -141,6 +141,52 @@ async def test_send_message_error_returns_none(client):
         assert await client.send_message(1, "x") is None
 
 
+@pytest.mark.asyncio
+async def test_send_message_retries_then_queues():
+    class Outbox:
+        def __init__(self):
+            self.added = []
+
+        def add(self, chat_id, text):
+            self.added.append((chat_id, text))
+
+    outbox = Outbox()
+    client = TelegramClient("TOKEN", logger=None, outbox=outbox)
+    calls = {"n": 0}
+
+    async def fake_call(self, method, params, timeout=30):
+        calls["n"] += 1
+        raise OSError("connection reset")
+
+    sleeps = []
+    with patch.object(TelegramClient, "_call", new=fake_call):
+        with patch("telegram_client.asyncio.sleep", new=_fake_sleep(sleeps)):
+            assert await client.send_message(7, "queued") is None
+    assert calls["n"] == 2
+    assert sleeps == [2]
+    assert outbox.added == [(7, "queued")]
+
+
+@pytest.mark.asyncio
+async def test_send_message_non_retryable_is_not_queued():
+    class Outbox:
+        def __init__(self):
+            self.added = []
+
+        def add(self, chat_id, text):
+            self.added.append((chat_id, text))
+
+    outbox = Outbox()
+    client = TelegramClient("TOKEN", logger=None, outbox=outbox)
+    with patch.object(
+        TelegramClient,
+        "_call",
+        side_effect=TelegramError("bad html", retryable=False),
+    ):
+        assert await client.send_message(7, "bad") is None
+    assert outbox.added == []
+
+
 def test_call_sync_ok(fake_conn):
     fake_conn.payload = json.dumps({"ok": True, "result": ["r"]}).encode()
     assert TelegramClient("t")._call_sync("getUpdates", {}) == ["r"]
