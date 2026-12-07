@@ -541,4 +541,4 @@ Fixed on the keeper side:
 - [x] Keeper publishes `keeper_status.json` (consecutive failures/providers/
       last error); the bot alerts after two consecutive failures.
 - [x] Tests: 539 passed.
-- [ ] Tag/deploy v1.2.8.
+- [x] Tag/deploy v1.2.8 (NAS running 1.2.8, build 969557b).
