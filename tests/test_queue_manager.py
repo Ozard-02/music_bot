@@ -17,6 +17,33 @@ class TestQueueManager:
         assert id1 == 1
         assert id2 == 2
 
+    def test_enqueue_stores_profile_and_quality(self, queue_manager: QueueManager):
+        qm = queue_manager
+        item_id, is_new = qm.enqueue_unique(
+            "link", "url", user=None, profile="alice", quality="LOSSLESS"
+        )
+        assert is_new
+        item = qm.dequeue()
+        assert item["id"] == item_id
+        assert item["profile"] == "alice"
+        assert item["quality"] == "LOSSLESS"
+
+    def test_enqueue_dedupes_per_profile(self, queue_manager: QueueManager):
+        qm = queue_manager
+        first, is_new = qm.enqueue_unique("link", "url", profile="alice")
+        assert is_new
+        same, is_new = qm.enqueue_unique(
+            "link", "url", profile="alice", quality="HIGH"
+        )
+        assert not is_new
+        assert same == first
+        other, is_new = qm.enqueue_unique("link", "url", profile="bob")
+        assert is_new
+        assert other != first
+
+        assert qm.dequeue()["profile"] == "alice"
+        assert qm.dequeue()["profile"] == "bob"
+
     def test_dequeue_returns_item_and_marks_running(self, queue_manager: QueueManager):
         qm = queue_manager
         qm.enqueue_unique("search", "Artist - Album")

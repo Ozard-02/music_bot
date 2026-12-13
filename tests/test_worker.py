@@ -490,6 +490,85 @@ class TestWorkerPerUser:
         bot.assert_awaited_once()
         assert bot.call_args[0][1] == 12345
 
+    @pytest.mark.asyncio
+    async def test_profile_item_uses_profile_folder_and_item_quality(
+        self, worker, bot, tmp_path
+    ):
+        worker._cfg["output_dir"] = str(tmp_path)
+        qm = worker._queue
+        qm.upsert_user(777, "guest", "guest_Music", "LOW")
+        qm.enqueue_unique(
+            "link",
+            "https://www.deezer.com/track/abc",
+            user=777,
+            profile="alice",
+            quality="HI_RES_LOSSLESS",
+        )
+        item = qm.dequeue()
+
+        captured = {}
+
+        async def fake_job(self, item, skip, cfg, chat):
+            captured["cfg"] = cfg
+            return _ok_result(ok=1, total=1), "X"
+
+        with patch("worker.Worker._run_job", new=fake_job):
+            await worker._process(item)
+
+        # The profile folder wins over the Telegram user folder; the item
+        # quality wins over the user's stored quality.
+        assert captured["cfg"]["output_dir"] == str(tmp_path / "alice_Music")
+        assert captured["cfg"]["quality"] == "HI_RES_LOSSLESS"
+        bot.assert_awaited_once()
+        assert bot.call_args[0][1] == 777
+
+    @pytest.mark.asyncio
+    async def test_profile_item_without_user_uses_profile_and_item_quality(
+        self, worker, bot, tmp_path
+    ):
+        worker._cfg["output_dir"] = str(tmp_path)
+        qm = worker._queue
+        qm.enqueue_unique(
+            "link",
+            "https://www.deezer.com/track/abc",
+            profile="bob",
+            quality="HIGH",
+        )
+        item = qm.dequeue()
+
+        captured = {}
+
+        async def fake_job(self, item, skip, cfg, chat):
+            captured["cfg"] = cfg
+            return _ok_result(ok=1, total=1), "X"
+
+        with patch("worker.Worker._run_job", new=fake_job):
+            await worker._process(item)
+
+        assert captured["cfg"]["output_dir"] == str(tmp_path / "bob_Music")
+        assert captured["cfg"]["quality"] == "HIGH"
+
+    @pytest.mark.asyncio
+    async def test_item_quality_without_profile_or_user_keeps_base_folder(
+        self, worker, bot, tmp_path
+    ):
+        worker._cfg["output_dir"] = str(tmp_path)
+        qm = worker._queue
+        qm.enqueue_unique("link", "https://www.deezer.com/track/abc", quality="LOW")
+        item = qm.dequeue()
+
+        captured = {}
+
+        async def fake_job(self, item, skip, cfg, chat):
+            captured["cfg"] = cfg
+            return _ok_result(ok=1, total=1), "X"
+
+        with patch("worker.Worker._run_job", new=fake_job):
+            await worker._process(item)
+
+        assert captured["cfg"]["output_dir"] == str(tmp_path)
+        assert captured["cfg"]["quality"] == "LOW"
+
 class TestSessionKeeper:
     """The keeper maps configured services to extension ids; no browser."""
 

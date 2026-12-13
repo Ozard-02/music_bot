@@ -154,6 +154,14 @@ legacy Spotify path and its tests.
 | `POST /api/queue` | Bearer | Queue canonical Deezer links (Spotify still accepted) |
 | `GET /api/cover?u=...` | none | Deezer/Spotify CDN image proxy (allowlist) |
 
+`POST /api/queue` takes `{"urls": [...], "profile": "espo", "quality": "LOSSLESS"}`.
+`profile` is the Laila/Navidrome username: the worker resolves it to
+`{profile}_Music` under the music root. `quality` is one of
+`DOLBY_ATMOS`, `HI_RES_LOSSLESS`, `LOSSLESS`, `HIGH`, `LOW`; omit it to keep the
+server/user default. The fields are optional, so older clients keep the
+`API_QUEUE_USER` behaviour. The API token is shared: `profile` is addressing,
+not authentication.
+
 ```bash
 curl -H "Authorization: Bearer $API_TOKEN" \
   "http://localhost:8099/api/search?q=one%20more%20time"

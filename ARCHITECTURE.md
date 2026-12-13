@@ -188,7 +188,8 @@ subprocess.
   `api.py`. With `RUN_API` unset, the API can run as a separate `python api.py`
   process.
 - `API_QUEUE_USER` (default: first Telegram allowlist id, including the legacy
-  `TELEGRAM_ALLOWED_USER_ID`) decides whose folder/quality API downloads use.
+  `TELEGRAM_ALLOWED_USER_ID`) decides whose folder/quality API downloads use
+  when the request does not send a `profile`/`quality`.
 - Covers are restricted to `*.dzcdn.net`, `*.scdn.co` / `*.spotifycdn.com`,
   fetched without following redirects, capped at 5MiB, and kept in an 8MiB /
   32-entry LRU.

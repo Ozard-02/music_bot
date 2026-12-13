@@ -542,3 +542,14 @@ Fixed on the keeper side:
       last error); the bot alerts after two consecutive failures.
 - [x] Tests: 539 passed.
 - [x] Tag/deploy v1.2.8 (NAS running 1.2.8, build 969557b).
+
+## Phase 26 — API profiles + per-request quality (2026-12-13)
+
+- [x] `POST /api/queue` accepts optional `profile` (Navidrome username) and
+      `quality`; both validated.
+- [x] Queue rows store `profile` and `quality`; dedup is profile-aware.
+- [x] Worker prefers the profile folder (`{profile}_Music`), then the Telegram
+      user folder; item quality beats the user default.
+- [x] `/api/health` advertises `queue.profiles` and `queue.qualities`.
+- [x] Tests: API accept/reject/dedup, queue persistence, worker precedence;
+      targeted 168 and full 548 passed.

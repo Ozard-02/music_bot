@@ -12,7 +12,8 @@ Endpoints (all but covers require `Authorization: Bearer $API_TOKEN`):
     GET  /api/search?q=...&limit=20
     GET  /api/artist/{id}?limit=100
     GET  /api/album/{id}?limit=1000
-    POST /api/queue        {"urls": ["https://www.deezer.com/track/..."]}
+    POST /api/queue        {"urls": ["https://www.deezer.com/track/..."],
+                            "profile": "espo", "quality": "LOSSLESS"}
     GET  /api/cover?u=...  (Deezer/Spotify CDN allowlist, no auth)
 
 The cover endpoint is intentionally open so `<img>`/expo-image can load it;
@@ -45,6 +46,7 @@ from deezer_search import (
     artist_detail as deezer_artist_detail,
     search as deezer_search,
 )
+from library import QUALITY_CHOICES
 from queue_manager import QueueManager
 from spotify_credentials import (
     CredentialsError,
@@ -91,6 +93,50 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.headers = headers or {}
+
+
+MAX_PROFILE_LENGTH = 100
+
+
+def clean_profile(value: object) -> str | None:
+    """Validate the library profile name sent by an API client.
+
+    The profile becomes one folder component under the music root. Keep it to
+    a single, printable name; the worker still sanitises it with the same
+    `user_folder_name()` used by Telegram.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ApiError(400, "invalid_profile", "profile must be a string")
+    profile = value.strip()
+    if not profile:
+        return None
+    if len(profile) > MAX_PROFILE_LENGTH:
+        raise ApiError(400, "invalid_profile", "profile is too long")
+    if "/" in profile or "\\" in profile or profile in (".", ".."):
+        raise ApiError(400, "invalid_profile", "profile must be a single folder name")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in profile):
+        raise ApiError(400, "invalid_profile", "profile contains control characters")
+    return profile
+
+
+def clean_quality(value: object) -> str | None:
+    """Validate a SpotiFLAC quality tier; None keeps the server default."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ApiError(400, "invalid_quality", "quality must be a string")
+    quality = value.strip().upper()
+    if not quality:
+        return None
+    if quality not in QUALITY_CHOICES:
+        raise ApiError(
+            400,
+            "invalid_quality",
+            "quality must be one of: " + ", ".join(QUALITY_CHOICES),
+        )
+    return quality
 
 
 class SearchError(Exception):
@@ -586,13 +632,16 @@ class ApiApp:
 
     # -- queue ----------------------------------------------------------
 
-    def enqueue(self, urls: list) -> dict:
+    def enqueue(self, urls: list, profile: object = None, quality: object = None) -> dict:
         if not isinstance(urls, list) or not urls:
             raise ApiError(400, "invalid_request", "urls must be a non-empty list")
         if len(urls) > MAX_QUEUE_URLS:
             raise ApiError(400, "invalid_request", f"at most {MAX_QUEUE_URLS} urls per request")
         if len(urls) > 0 and not all(isinstance(item, str) for item in urls):
             raise ApiError(400, "invalid_request", "every url must be a string")
+
+        profile = clean_profile(profile)
+        quality = clean_quality(quality)
 
         items = []
         queued = duplicates = invalid = 0
@@ -609,13 +658,31 @@ class ApiApp:
                 items.append({"url": canonical, "status": "duplicate"})
                 continue
             seen.add(canonical)
-            item_id, is_new = self.queue.enqueue_unique("link", canonical, self.queue_user)
+            item_id, is_new = self.queue.enqueue_unique(
+                "link", canonical, self.queue_user, profile, quality
+            )
             if is_new:
                 queued += 1
-                items.append({"url": canonical, "status": "queued", "id": item_id})
+                items.append(
+                    {
+                        "url": canonical,
+                        "status": "queued",
+                        "id": item_id,
+                        "profile": profile,
+                        "quality": quality,
+                    }
+                )
             else:
                 duplicates += 1
-                items.append({"url": canonical, "status": "duplicate", "id": item_id})
+                items.append(
+                    {
+                        "url": canonical,
+                        "status": "duplicate",
+                        "id": item_id,
+                        "profile": profile,
+                        "quality": quality,
+                    }
+                )
 
         return {
             "queued": queued,
@@ -707,6 +774,10 @@ class ApiHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "service": "spoty_loop",
                         "version": self.app.version,
+                        "queue": {
+                            "profiles": True,
+                            "qualities": QUALITY_CHOICES,
+                        },
                     },
                     origin,
                 )
@@ -771,7 +842,15 @@ class ApiHandler(BaseHTTPRequestHandler):
                 if method != "POST":
                     raise ApiError(405, "method_not_allowed", "Use POST")
                 body = self._read_json()
-                self._send_json(200, self.app.enqueue(body.get("urls")), origin)
+                self._send_json(
+                    200,
+                    self.app.enqueue(
+                        body.get("urls"),
+                        body.get("profile"),
+                        body.get("quality"),
+                    ),
+                    origin,
+                )
                 return
 
             if parsed.path == "/api/cover":

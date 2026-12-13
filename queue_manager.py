@@ -93,6 +93,14 @@ class QueueManager:
             except sqlite3.OperationalError:
                 pass
             try:
+                conn.execute("ALTER TABLE queue ADD COLUMN profile TEXT")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE queue ADD COLUMN quality TEXT")
+            except sqlite3.OperationalError:
+                pass
+            try:
                 conn.execute("ALTER TABLE failed_tracks ADD COLUMN track_id TEXT")
             except sqlite3.OperationalError:
                 pass
@@ -141,8 +149,19 @@ class QueueManager:
                 )
                 return cursor.rowcount
 
-    def enqueue_unique(self, input_type: str, query: str, user: int | None = None) -> tuple[int, bool]:
+    def enqueue_unique(
+        self,
+        input_type: str,
+        query: str,
+        user: int | None = None,
+        profile: str | None = None,
+        quality: str | None = None,
+    ) -> tuple[int, bool]:
         """Atomically check for existing + insert under a single lock.
+
+        `profile` is the library profile name (a Navidrome username for API
+        items); `quality` overrides the user/base quality for this item. Both
+        are optional so Telegram and older API clients keep their behaviour.
 
         Returns (item_id, is_new) — closes the TOCTOU race of separate
         check-then-insert calls.
@@ -156,15 +175,16 @@ class QueueManager:
             with conn:
                 existing = conn.execute(
                     "SELECT id FROM queue WHERE input_type=? AND query=? AND user IS ? "
-                    "AND status IN ('queued', 'running')",
-                    (input_type, query, user),
+                    "AND profile IS ? AND status IN ('queued', 'running')",
+                    (input_type, query, user, profile),
                 ).fetchone()
                 if existing is not None:
                     return existing["id"], False
                 now = datetime.now(timezone.utc).isoformat()
                 cursor = conn.execute(
-                    "INSERT INTO queue (input_type, query, created_at, user) VALUES (?, ?, ?, ?)",
-                    (input_type, query, now, user),
+                    "INSERT INTO queue (input_type, query, created_at, user, profile, quality) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (input_type, query, now, user, profile, quality),
                 )
                 return cursor.lastrowid, True
 

@@ -25,6 +25,7 @@ from api import (
     make_search_provider,
     start_api_thread,
 )
+from library import QUALITY_CHOICES
 from queue_manager import QueueManager
 from spotify_credentials import set_access_token, set_client_credentials
 
@@ -177,7 +178,12 @@ def test_health_rejects_wrong_token(api):
 def test_health_ok(api):
     status, _, body = api["client"].json("GET", "/api/health")
     assert status == 200
-    assert body == {"ok": True, "service": "spoty_loop", "version": "test"}
+    assert body == {
+        "ok": True,
+        "service": "spoty_loop",
+        "version": "test",
+        "queue": {"profiles": True, "qualities": QUALITY_CHOICES},
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +407,70 @@ def test_enqueue_uses_configured_user(api):
     assert status == 200
     item = api["queue"].get_item(body["items"][0]["id"])
     assert item["user"] == 12345
+    assert item["profile"] is None
+    assert item["quality"] is None
+
+
+def test_enqueue_stores_profile_and_quality(api):
+    status, _, body = api["client"].json(
+        "POST",
+        "/api/queue",
+        {
+            "urls": ["https://www.deezer.com/track/3135553"],
+            "profile": " espo ",
+            "quality": "hi_res_lossless",
+        },
+    )
+    assert status == 200
+    assert body["queued"] == 1
+    item = api["queue"].get_item(body["items"][0]["id"])
+    assert item["profile"] == "espo"
+    assert item["quality"] == "HI_RES_LOSSLESS"
+    assert body["items"][0]["profile"] == "espo"
+    assert body["items"][0]["quality"] == "HI_RES_LOSSLESS"
+
+
+def test_enqueue_dedupes_per_profile(api):
+    url = "https://www.deezer.com/track/3135553"
+
+    def queue(profile: str):
+        status, _, body = api["client"].json(
+            "POST", "/api/queue", {"urls": [url], "profile": profile}
+        )
+        assert status == 200
+        return body
+
+    alice = queue("alice")
+    alice_again = queue("alice")
+    bob = queue("bob")
+
+    assert alice["queued"] == 1
+    assert alice_again["queued"] == 0
+    assert alice_again["duplicates"] == 1
+    assert bob["queued"] == 1
+    assert bob["items"][0]["id"] != alice["items"][0]["id"]
+
+
+def test_enqueue_rejects_invalid_profile(api):
+    for profile in ["a/b", "a\\b", "..", "x" * 101, 123, "line\nbreak"]:
+        status, _, body = api["client"].json(
+            "POST",
+            "/api/queue",
+            {"urls": ["https://www.deezer.com/track/3135553"], "profile": profile},
+        )
+        assert status == 400
+        assert body["error"] == "invalid_profile"
+
+
+def test_enqueue_rejects_invalid_quality(api):
+    status, _, body = api["client"].json(
+        "POST",
+        "/api/queue",
+        {"urls": ["https://www.deezer.com/track/3135553"], "quality": "FLAC"},
+    )
+    assert status == 400
+    assert body["error"] == "invalid_quality"
+    assert "LOSSLESS" in body["message"]
 
 
 def test_enqueue_empty_body(api):

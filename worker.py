@@ -35,7 +35,7 @@ from config import (
     file_log_path,
 )
 from queue_manager import QueueManager
-from library import user_cfg
+from library import user_cfg, user_folder_name
 
 
 def item_age(item: dict, now: datetime | None = None) -> float:
@@ -472,18 +472,27 @@ class Worker:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def _item_cfg(self, item: dict) -> dict:
-        """Per-item cfg: output_dir resolved to the user's folder and quality
-        set to the user's stored preference. Falls back to the base cfg for
-        legacy items without a user."""
+        """Per-item cfg: a library profile or the user's folder, plus quality.
+
+        A `profile` (the Navidrome username sent by Laila) selects its own
+        `{profile}_Music` folder and wins over the Telegram user folder. An
+        item `quality` wins over the user's stored quality. Legacy items keep
+        the existing base-cfg fallback.
+        """
         cfg = self._cfg
+        profile = str(item.get("profile") or "").strip()
+        quality = str(item.get("quality") or "").strip()
         uid = item.get("user")
-        if uid:
+        if profile:
+            cfg = user_cfg(self._cfg, user_folder_name(profile))
+        elif uid:
             row = await asyncio.to_thread(self._queue.get_user, uid)
             if row:
                 cfg = user_cfg(self._cfg, row["folder"])
-                quality = row.get("quality")
-                if quality:
-                    cfg = {**cfg, "quality": quality}
+                if not quality:
+                    quality = row.get("quality") or ""
+        if quality:
+            cfg = {**cfg, "quality": quality}
         return cfg
 
     @staticmethod
