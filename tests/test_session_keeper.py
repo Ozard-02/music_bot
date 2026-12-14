@@ -81,6 +81,7 @@ def test_copy_writes_group_readable_session_files(tmp_path, monkeypatch):
 
     monkeypatch.setattr(keeper, "_active_files", fake_active_files)
     monkeypatch.setattr(keeper.subprocess, "run", fake_run)
+    monkeypatch.setattr(keeper, "log", lambda message: None)
 
     keeper._copy("truenas", "/mnt/TB2/VM/spotiflac/signed_sessions", {"deezer"})
 

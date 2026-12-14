@@ -569,4 +569,6 @@ refreshing the existing sessions).
       writable by the unprivileged container group.
 - [x] NAS `signed_sessions` fixed to `0770 apps:truenas_admin` via
       `filesystem.setperm`; tests cover both behaviors (550 passed).
-- [ ] Tag/deploy v1.2.9 and update the cachyos keeper script.
+- [x] Tag/deploy v1.2.9 (NAS running 1.2.9, build 0dd4f9e) and update the
+      cachyos keeper script; verified the startup refresh keeps the directory
+      at `0770` and the keeper can atomically replace files.
