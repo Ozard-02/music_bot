@@ -325,10 +325,13 @@ def _copy(nas: str, dest: str, names: set[str]) -> None:
         raise RuntimeError("no active gateway session files to copy")
     for path in files:
         target = f"{dest}/{path.name}"
+        # 0660 lets the unprivileged bot container (same group) read and
+        # write the file.  The directory is 0770 for both owners; session
+        # files stay non-world-readable.
         cmd = [
             "ssh",
             nas,
-            f"cat > {target}.tmp && chmod 600 {target}.tmp && mv {target}.tmp {target}",
+            f"cat > {target}.tmp && chmod 660 {target}.tmp && mv {target}.tmp {target}",
         ]
         result = subprocess.run(
             cmd,

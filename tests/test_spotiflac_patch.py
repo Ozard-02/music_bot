@@ -70,6 +70,22 @@ def test_github_version_check_skipped():
     assert requests.get.__module__ == "requests.api"
 
 
+def test_signed_session_dir_keeps_group_access(tmp_path):
+    """SpotiFLAC's 0700 chmod must not lock the keeper out (shared group)."""
+    from SpotiFLAC.core.signed_session_mobile import SignedSessionClient
+
+    target = tmp_path / "signed_sessions"
+    target.mkdir(mode=0o700)
+    SignedSessionClient(
+        base_url="https://example.invalid/v2",
+        namespace="zarz-v2",
+        data_dir=str(target),
+    )
+    assert (target.stat().st_mode & 0o777) == 0o770
+    session_file = next(target.glob("zarz-v2-*.json"))
+    assert (session_file.stat().st_mode & 0o777) == 0o600
+
+
 def test_progress_manager_is_neutralized():
     from SpotiFLAC.core.progress import ProgressManager
 

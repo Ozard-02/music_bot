@@ -59,6 +59,36 @@ def test_near_expiry_needs_reseed():
     assert any("<1h" in reason for reason in reasons)
 
 
+def test_copy_writes_group_readable_session_files(tmp_path, monkeypatch):
+    import scripts.session_keeper as keeper
+
+    source = tmp_path / "zarz-v2-57befc3493a9748e.json"
+    source.write_text("{}", encoding="utf-8")
+    calls = []
+
+    def fake_active_files(names=None):
+        assert names == {"deezer"}
+        return [source]
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+
+        class Result:
+            returncode = 0
+            stderr = b""
+
+        return Result()
+
+    monkeypatch.setattr(keeper, "_active_files", fake_active_files)
+    monkeypatch.setattr(keeper.subprocess, "run", fake_run)
+
+    keeper._copy("truenas", "/mnt/TB2/VM/spotiflac/signed_sessions", {"deezer"})
+
+    command = calls[0][0][-1]
+    assert "chmod 660" in command
+    assert command.endswith(".json.tmp /mnt/TB2/VM/spotiflac/signed_sessions/zarz-v2-57befc3493a9748e.json")
+
+
 def test_failure_state_and_recovery(tmp_path, monkeypatch):
     import scripts.session_keeper as keeper
 

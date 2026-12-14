@@ -36,12 +36,21 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.8`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.9`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
   The reference deployment uses pool `TB2`; the compose file defaults to it
   via `TRUENAS_POOL`.
+- The TrueNAS app runs the container as `PUID=568` (`apps`) and `PGID=950`
+  (`truenas_admin`), while the keeper connects over SSH as `truenas_admin`.
+  `signed_sessions/` must therefore stay `0770 apps:truenas_admin`; the bot's
+  `spotiflac_patch` now preserves that after SpotiFLAC's usual `0700` chmod.
+  Keeper-copied session files are written `0660` so the container can read
+  them; existing container-written files stay `0600` and the keeper only
+  replaces them atomically through the group-writable directory.  If the
+  directory is recreated with the wrong mode, fix it with TrueNAS's root API:
+  `midclt call filesystem.setperm '{"path":"/mnt/TB2/VM/spotiflac/signed_sessions","mode":"770"}'`.
 - After the first deploy, seed the sessions once (from a machine with a
   browser) and copy them to `/mnt/pool/VM/spotiflac/signed_sessions/`. The
   worker refreshes them every 30 minutes, but the gateway still hard-caps a
@@ -142,15 +151,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.8`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.9`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.8
-git push origin v1.2.8
-# docker-compose.truenas.yml already defaults to :1.2.8
+git tag v1.2.9
+git push origin v1.2.9
+# docker-compose.truenas.yml already defaults to :1.2.9
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC

@@ -553,3 +553,20 @@ Fixed on the keeper side:
 - [x] `/api/health` advertises `queue.profiles` and `queue.qualities`.
 - [x] Tests: API accept/reject/dedup, queue persistence, worker precedence;
       targeted 168 and full 548 passed.
+
+## Phase 27 — shared signed_sessions permissions (2026-12-14)
+
+The TrueNAS app now runs the bot as `apps` (`PUID=568`) / `truenas_admin`
+(`PGID=950`) while the cachyos keeper connects as `truenas_admin`. SpotiFLAC's
+`SignedSessionClient.__init__` chmods `signed_sessions` to `0700` on every
+client construction, so the directory became unreadable/unwritable for the
+keeper and session copies failed with `permission denied` (the bot itself kept
+refreshing the existing sessions).
+
+- [x] Patch `spotiflac_patch.py` to restore `0770` after SpotiFLAC's chmod;
+      session files remain `0600/0660` (no world access).
+- [x] Keeper copies session files atomically with mode `0660`, readable and
+      writable by the unprivileged container group.
+- [x] NAS `signed_sessions` fixed to `0770 apps:truenas_admin` via
+      `filesystem.setperm`; tests cover both behaviors (550 passed).
+- [ ] Tag/deploy v1.2.9 and update the cachyos keeper script.

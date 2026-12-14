@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import os
 import sys
 
 _CONSOLE_PRINTS = (
@@ -282,6 +283,43 @@ def _patch_session_lock() -> None:
     cls._refresh = _refresh_locked
 
 
+def _patch_session_dir_mode() -> None:
+    """Keep group access to signed_sessions for the out-of-container keeper.
+
+    SpotiFLAC chmods the session directory to 0700 on every
+    SignedSessionClient construction.  That is fine when the bot runs as
+    root, but the container now runs as the unprivileged ``apps`` user and
+    the keeper connects as ``truenas_admin``: both share group 950, and the
+    keeper must be able to replace session files in this directory.  Keep
+    the directory at 0770 (no world access; session files themselves stay
+    0600/0660) after SpotiFLAC's chmod.  Without this every session refresh
+    locks the keeper out again.
+    """
+    try:
+        from SpotiFLAC.core import signed_session_mobile as ssm
+    except ImportError:
+        return
+
+    cls = getattr(ssm, "SignedSessionClient", None)
+    if cls is None or getattr(cls, "_spoty_loop_shared_dir", False):
+        return
+    cls._spoty_loop_shared_dir = True
+    original_init = cls.__init__
+
+    def _init_shared_dir(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        try:
+            os.chmod(self.data_dir, 0o770)
+        except OSError:
+            logger.debug(
+                "could not relax signed session dir mode for %s",
+                self.data_dir,
+                exc_info=True,
+            )
+
+    cls.__init__ = _init_shared_dir
+
+
 def reset_progress_manager() -> None:
     """Detach ProgressManager's class-level state before a new event loop."""
     try:
@@ -297,3 +335,4 @@ install_console_silencing()
 _patch_musicbrainz()
 disable_progress_manager()
 _patch_session_lock()
+_patch_session_dir_mode()

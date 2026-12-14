@@ -75,7 +75,7 @@ failed renewals.
 | `resolver_match.py` | Fuzzy artist/title matching + `resolve_search` (imports difflib/unicodedata) |
 | `deezer_meta.py` | Deezer track/album/playlist metadata → `TrackMetadata`; real artist name lists, album date, ISRC→album lookup for repair |
 | `downloader.py` | Download engine (`run_url` for Spotify, `run_deezer` for Deezer): resolution, partition, parallel download, rename, cover, in-place tag repair on skip |
-| `spotiflac_patch.py` | Import-time monkey-patches (GitHub version-check skip, console/input silencing, MB no-op, ProgressManager neutralization) |
+| `spotiflac_patch.py` | Import-time monkey-patches (GitHub version-check skip, console/input silencing, MB no-op, ProgressManager neutralization, shared-group `signed_sessions` mode) |
 | `session_refresh.py` | Refresh the signed `zarz-v2` sessions over HTTP (no browser); run by the worker every 30 minutes |
 | `m3u8.py` | Playlist m3u8 + cover generation (auto-build happens here, not in parent) |
 | `flac_utils.py` | FLAC tag read/write, cover embed/dedupe (httpx/mutagen/pillow live here) |
@@ -95,7 +95,10 @@ that as `capped` and stops refreshing; forcing another refresh returns
 valid for downloads.  A cross-process `flock` serializes
 `SignedSessionClient._refresh`; the download subprocesses and the keeper
 re-read the session under the lock, so they cannot rotate the secret against
-each other.  `worker.py` runs `session_refresh.py` at startup and every 30
+each other.  Because the bot runs as `apps:950` and the keeper connects as
+`truenas_admin`, the patch keeps the session directory at `0770` after
+SpotiFLAC's `0700` chmod; keeper-copied session files are `0660`.
+`worker.py` runs `session_refresh.py` at startup and every 30
 minutes, and appends every check to `~/.spotiflac/session_status.jsonl`; the
 bot log is `~/.spotiflac/spoty_loop.log`.
 
