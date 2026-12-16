@@ -572,3 +572,24 @@ refreshing the existing sessions).
 - [x] Tag/deploy v1.2.9 (NAS running 1.2.9, build 0dd4f9e) and update the
       cachyos keeper script; verified the startup refresh keeps the directory
       at `0770` and the keeper can atomically replace files.
+
+## Phase 28 — unprivileged download subprocess crash loop (2026-12-16)
+
+Queue items #438-#440 requeued with exponential backoff and kept crashing.
+Root cause: `file_log_path()` returned `None` for the named logger because
+`setup_logger` attaches handlers to the root logger, so `download_job.py`
+fell back to `/app/spoty_loop.log`.  That worked only while the container ran
+as root; under `apps:950` opening `/app/spoty_loop.log` raises
+`PermissionError` before logging is configured.
+
+- [x] Worker captures child stderr (tail 8 KiB) and logs it with exit code on
+      crash; logs the crash requeue too (v1.2.10, build `bff20d4`).
+- [x] `download_job.py` passes the spec log path straight to `setup_logger`,
+      so `None` resolves `SPOTIFLAC_DATA_DIR/spoty_loop.log` (v1.2.11, build
+      `b72b2c4`).
+- [x] Verified permissions: `spotiflac/` and `signed_sessions/` are
+      `0770 apps:truenas_admin`, media root `0775 truenas_admin:truenas_admin`;
+      keeper probe succeeds and new profile folder is created as
+      `esplor02_Music` (`apps:truenas_admin`).
+- [x] Retried #438-#440 after deploy: 15 + 8 + 1 tracks downloaded (24 FLAC,
+      445 MiB), 0 failed; all three queue rows `done`.
