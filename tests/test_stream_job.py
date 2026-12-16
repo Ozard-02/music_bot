@@ -116,6 +116,35 @@ async def test_exit_without_result_is_crash(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_crash_stderr_includes_child_message(tmp_path, monkeypatch):
+    import logging
+
+    body = "import sys; print('startup boom', file=sys.stderr, flush=True)"
+    _install(tmp_path, monkeypatch, body)
+    records = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    logger = logging.getLogger("test.crash.capture")
+    handler = Capture()
+    logger.addHandler(handler)
+    logger.setLevel(logging.WARNING)
+    try:
+        result, reason = await stream_job(
+            {},
+            logger=logger,
+            on_event=lambda event: None,
+            stall_timeout=5.0,
+        )
+    finally:
+        logger.removeHandler(handler)
+    assert (result, reason) == (None, "crash")
+    assert any("startup boom" in message for message in records)
+
+
+@pytest.mark.asyncio
 async def test_event_callback_error_still_kills_child(tmp_path, monkeypatch):
     """A DB/Telegram error in on_event must not leave the child running."""
     pid_file = tmp_path / "job.pid"

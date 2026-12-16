@@ -15,7 +15,6 @@ import asyncio
 import json
 import logging
 import sys
-from pathlib import Path
 
 import spotiflac_patch  # noqa: F401  (import-time side-effects)
 from config import SPOTIFY_BLOCKED_ERROR, setup_logger
@@ -166,8 +165,10 @@ def main() -> int:
     except json.JSONDecodeError:
         return 1
 
-    log_path = spec.get("log_path") or (Path(__file__).parent / "spoty_loop.log")
-    logger = setup_logger(log_path)
+    # Pass None through so setup_logger resolves the mounted SPOTIFLAC_DATA_DIR
+    # log path.  Falling back to Path(__file__).parent/spoty_loop.log fails
+    # once the container runs unprivileged: /app is owned by root.
+    logger = setup_logger(spec.get("log_path"))
 
     try:
         if spec.get("type") in _COMMANDS:

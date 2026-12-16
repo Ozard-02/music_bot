@@ -1,5 +1,6 @@
 """Tests for download_job.py — the subprocess side of the JSON-lines protocol."""
 
+import io
 import json
 import logging
 
@@ -7,6 +8,35 @@ import pytest
 
 import download_job
 from downloader import DownloadResult
+
+
+def test_main_without_log_path_lets_setup_logger_choose(monkeypatch, capsys):
+    """A missing log_path must fall back to the mounted data dir, not /app.
+
+    setup_logger(None) resolves SPOTIFLAC_DATA_DIR/spoty_loop.log; passing a
+    relative/fallback path like /app/spoty_loop.log crashes an unprivileged
+    container before logging is configured.
+    """
+    seen = []
+    logger = logging.getLogger("test.download_job")
+
+    def fake_setup_logger(path=None):
+        seen.append(path)
+        return logger
+
+    async def fake_job(spec, log):
+        return DownloadResult()
+
+    monkeypatch.setattr(download_job, "setup_logger", fake_setup_logger)
+    monkeypatch.setattr(download_job, "_job", fake_job)
+    monkeypatch.setattr(
+        download_job.sys,
+        "stdin",
+        io.StringIO(json.dumps({"type": "link", "url": "x"}) + "\n"),
+    )
+
+    assert download_job.main() == 0
+    assert seen == [None]
 
 
 @pytest.mark.asyncio
