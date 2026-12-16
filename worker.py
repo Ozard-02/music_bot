@@ -313,9 +313,27 @@ async def stream_job(
         sys.executable, JOB_SCRIPT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
         limit=64 * 1024 * 1024,
     )
+    # Keep the tail of stderr so an import/startup crash is diagnosable; the
+    # old DEVNULL hid the traceback and produced an endless silent requeue.
+    stderr_tail = bytearray()
+    stderr_limit = 8192
+
+    async def _drain_stderr() -> None:
+        try:
+            while True:
+                chunk = await proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_tail.extend(chunk)
+                if len(stderr_tail) > stderr_limit:
+                    del stderr_tail[:-stderr_limit]
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    stderr_task = asyncio.create_task(_drain_stderr())
     result = None
     reason = None
     last_event = time.monotonic()
@@ -369,9 +387,22 @@ async def stream_job(
             await asyncio.wait_for(proc.wait(), timeout=5)
         except asyncio.TimeoutError:
             logger.warning("Job subprocess still alive 5s after SIGKILL")
+        try:
+            await asyncio.wait_for(stderr_task, timeout=2)
+        except asyncio.TimeoutError:
+            stderr_task.cancel()
+        except asyncio.CancelledError:
+            pass
 
     if result is None and reason is None:
         reason = "crash"
+    if result is None and reason == "crash":
+        detail = stderr_tail.decode("utf-8", errors="replace").strip()
+        logger.warning(
+            "Job subprocess exited without a result (rc=%s): %s",
+            proc.returncode,
+            detail[-2000:] if detail else "(no stderr)",
+        )
     return result, reason
 
 
@@ -730,6 +761,11 @@ class Worker:
                 delay = decision.detail
                 await asyncio.to_thread(self._queue.requeue, item["id"], delay)
                 when = f"retry in {delay}s" if delay > 0 else "retrying now"
+                self._logger.info(
+                    "#%d: subprocess crashed; re-queued (retry %d/%d, %s)",
+                    item["id"], item.get("retries", 0) + 1,
+                    MAX_QUEUE_RETRIES, when,
+                )
                 await self._safe_notify(
                     f"🔄 <b>{esc(display)}</b>\n  💥 Download subprocess crashed — {when}",
                     chat,
