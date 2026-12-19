@@ -36,7 +36,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.9`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.12`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -155,15 +155,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.9`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.12`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.9
-git push origin v1.2.9
-# docker-compose.truenas.yml already defaults to :1.2.9
+git tag v1.2.12
+git push origin v1.2.12
+# docker-compose.truenas.yml already defaults to :1.2.12
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC
