@@ -621,6 +621,10 @@ would require non-FLAC support across naming/tagging/reconcile for little gain.
       `["qobuz","deezer","tidal","amazon"]`.
 - [x] Seeded tidal-web and amazon on cachyos; both session files copied to NAS
       (active until ~00:07Z), gateway backup cleared.
-- [ ] Ops: rebuild/deploy the bot image on TrueNAS so the container picks up
-      the code changes (`transcode_to`, session aliases/required list).
+- [x] Tagged and pushed `v1.2.12` (`e1e80c8`); CI test + image build green;
+      GHCR tags `1.2.12`, `1.2`, `latest` present.
+- [x] Updated TrueNAS app `musicbot` image to `ghcr.io/ozard-02/music_loop:1.2.12`
+      via `midclt app.update` (only image values changed); verified RUNNING,
+      `/api/health` ok with build `e1e80c8`, clean startup, and
+      `session_status.json` shows all four sessions active.
 
