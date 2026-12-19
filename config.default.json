@@ -4,5 +4,6 @@
   "folderTemplate": "{album_artist}/{album}",
   "useFirstArtistOnly": true,
   "embedLyrics": true,
-  "tidalQuality": "LOSSLESS"
+  "tidalQuality": "LOSSLESS",
+  "services": ["qobuz", "deezer", "tidal", "amazon"]
 }

@@ -3,7 +3,7 @@
 **⚠️ Educational purpose only.** Downloads copyrighted music. Know your local laws.
 
 Telegram bot that turns Spotify links into FLAC files via SpotiFLAC 5.x
-(Qobuz/Deezer/Amazon lossless extension providers).
+(Qobuz/Deezer/Tidal/Amazon lossless extension providers).
 
 ```
 Telegram msg / Laila HTTP API → SQLite queue → worker → subprocess(download_job) → SpotiFLAC → FLAC on disk
@@ -122,6 +122,10 @@ Telegram warning. Sessions are per installation/extension version, so an
 extension update may require a fresh seed.
 
 Provider order, quality, and download options go in `~/.spotiflac/config.json`.
+The default chain is `qobuz, deezer, tidal, amazon`.  Tidal can return
+lossless FLAC inside an `.m4a` container, so downloads ask SpotiFLAC to
+transcode to FLAC; the library and maintenance tools stay FLAC-only.  Every
+configured provider needs its own signed session; the keeper renews all four.
 
 ## HTTP API (Laila search tab)
 
@@ -129,9 +133,9 @@ Provider order, quality, and download options go in `~/.spotiflac/config.json`.
 powers the Deezer search tab in Laila: type a title, pick one result, queue it
 for download. Searches call the public Deezer API directly from `api.py`, so the
 API process never imports SpotiFLAC and needs no music-service credentials.
-Downloads still use SpotiFLAC 5.x's Qobuz/Deezer/Amazon extension providers;
-Laila sends Deezer links, while Telegram keeps accepting Spotify links with
-Spotify metadata.
+Downloads still use SpotiFLAC 5.x's Qobuz/Deezer/Tidal/Amazon extension
+providers; Laila sends Deezer links, while Telegram keeps accepting
+Spotify links with Spotify metadata.
 
 ```bash
 # .env: API_TOKEN=...  (required)

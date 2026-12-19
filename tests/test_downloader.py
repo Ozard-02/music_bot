@@ -11,6 +11,7 @@ import pytest
 
 from downloader import (
     DownloadResult,
+    _client_kwargs,
     _download_metadata,
     _download_tracks,
     _rename_after_download,
@@ -19,6 +20,26 @@ from downloader import (
 )
 from SpotiFLAC.core.models import TrackMetadata
 from track_utils import partition_tracks, spotiflac_track_relative_path, track_relative_path
+
+
+def _provider_cfg(quality="LOSSLESS"):
+    return {
+        "output_dir": "/tmp/music",
+        "filename_format": "{artist} - {title}",
+        "use_artist_subfolders": True,
+        "use_album_subfolders": True,
+        "first_artist_only": True,
+        "embed_lyrics": True,
+        "quality": quality,
+        "services": ["qobuz", "deezer", "tidal", "amazon"],
+    }
+
+
+def test_client_kwargs_normalizes_output_to_flac():
+    kwargs = _client_kwargs(_provider_cfg())
+    assert kwargs["transcode_to"] == "flac"
+    assert kwargs["services"] == ["qobuz", "deezer", "tidal", "amazon"]
+    assert kwargs["sync_extensions"] is False
 
 
 def _touch(path: Path, mtime: float | None = None) -> None:

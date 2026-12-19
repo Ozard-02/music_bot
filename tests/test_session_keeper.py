@@ -6,23 +6,20 @@ from scripts.session_keeper import _needs_reseed
 
 
 def _status(*, expires_in: timedelta, refresh_in: timedelta | None, state="active"):
+    from scripts.session_keeper import REQUIRED
+
     now = datetime.now(timezone.utc)
     expires = (now + expires_in).isoformat()
     refresh = (now + refresh_in).isoformat() if refresh_in is not None else None
     return {
         "results": [
             {
-                "name": "deezer",
+                "name": name,
                 "state": state,
                 "expires_at": expires,
                 "refresh_after": refresh,
-            },
-            {
-                "name": "qobuz-web",
-                "state": state,
-                "expires_at": expires,
-                "refresh_after": refresh,
-            },
+            }
+            for name in REQUIRED
         ]
     }
 

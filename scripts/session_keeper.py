@@ -34,7 +34,7 @@ LOCK = DATA / "session_keeper.lock"
 STATE = DATA / "keeper_state.json"
 DEFAULT_NAS = "truenas"
 DEFAULT_DEST = "/mnt/TB2/VM/spotiflac/signed_sessions"
-REQUIRED = ("deezer", "qobuz-web")
+REQUIRED = ("qobuz-web", "deezer", "tidal-web", "amazon")
 NEAR_EXPIRY_S = 3600
 CAP_TOLERANCE_S = 60
 # The gateway can demand a fresh browser verification for downloads long
@@ -292,7 +292,7 @@ def _seed(extensions: str) -> set[str]:
         cmd,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=900,
         env=env,
         check=False,
     )
@@ -353,7 +353,7 @@ def main() -> int:
     parser.add_argument("--dest", default=DEFAULT_DEST)
     parser.add_argument(
         "--extensions",
-        default="deezer,qobuz-web",
+        default=",".join(REQUIRED),
         help="extensions to re-seed when needed",
     )
     parser.add_argument(

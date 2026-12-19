@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from config import (
+    DEFAULT_SERVICES,
     JOB_SCRIPT,
     MAX_PARALLEL_JOBS,
     MAX_QUEUE_RETRIES,
@@ -571,18 +572,19 @@ class Worker:
 
     def _session_extension_names(self) -> tuple[str, str]:
         """Map the configured services to extension ids + the required ones."""
-        aliases = {"qobuz": "qobuz-web", "tidal": "tidal-web"}
+        aliases = {
+            "qobuz": "qobuz-web",
+            "tidal": "tidal-web",
+        }
         names: list[str] = []
-        for service in self._cfg.get("services") or []:
+        for service in self._cfg.get("services") or DEFAULT_SERVICES:
             raw = str(service).lower().removeprefix("ext:")
             name = aliases.get(raw, raw)
             if name and name not in names:
                 names.append(name)
-        if not names:
-            names = ["deezer", "qobuz-web", "amazon"]
-        # The first two configured services are the ones downloads rely on;
-        # extra services are refreshed but do not raise the "expired" warning.
-        return ",".join(names), ",".join(names[:2])
+        # Every configured provider is part of the fallback chain, so all of
+        # their signed sessions must be active (the keeper renews them too).
+        return ",".join(names), ",".join(names)
 
     async def _refresh_sessions(self) -> None:
         extensions, required = self._session_extension_names()

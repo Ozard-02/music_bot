@@ -14,7 +14,8 @@ The gateway caps a session at ~24h, so `scripts/session_keeper.py` runs this
 on the workstation before the cap and copies the new files to the server.
 
 Options:
-  --extensions deezer,qobuz-web,amazon   which extensions to seed
+  --extensions qobuz-web,deezer,tidal-web,amazon
+                                         which extensions to seed
   --manual                               paste a grant instead of using the
                                          local browser (useful on headless hosts)
   --force                                re-verify even if a session is active
@@ -42,7 +43,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_EXTENSIONS = "deezer,qobuz-web,amazon"
+DEFAULT_EXTENSIONS = "qobuz-web,deezer,tidal-web,amazon"
 
 
 def _load(path: Path) -> dict:

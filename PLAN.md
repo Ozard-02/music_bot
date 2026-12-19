@@ -593,3 +593,34 @@ as root; under `apps:950` opening `/app/spoty_loop.log` raises
       `esplor02_Music` (`apps:truenas_admin`).
 - [x] Retried #438-#440 after deploy: 15 + 8 + 1 tracks downloaded (24 FLAC,
       445 MiB), 0 failed; all three queue rows `done`.
+
+## Phase 29 — add Tidal provider (2026-12-19)
+
+Add Tidal (FLAC lossless) to the download chain before Amazon.  Apple Music
+was evaluated and rejected: its extension only delivers ALAC in `.m4a`, which
+would require non-FLAC support across naming/tagging/reconcile for little gain.
+
+- [x] Installed `tidal-web` 1.2.22 (same `tidal-web@1.2.5` session appVersion as
+      the installed 1.2.17) into the workstation extensions directory.
+- [x] Default chain is now `["qobuz", "deezer", "tidal", "amazon"]`
+      (`config.py`, `config.default.json`, local config); provider order keeps
+      Tidal ahead of Amazon.
+- [x] `downloader._client_kwargs()` sets `transcode_to="flac"`: Tidal can serve
+      FLAC-in-MP4 (`.m4a`), while naming/tagging/reconcile expect `.flac`.
+      SpotiFLAC skips transcoding when the file is already FLAC.
+- [x] `worker._session_extension_names()` maps `tidal → tidal-web` and requires
+      every configured provider's session, not just the first two.
+- [x] `scripts/session_keeper.py` now requires/reseeds `qobuz-web`, `deezer`,
+      `tidal-web`, `amazon` (Amazon was previously omitted); seed timeout and
+      systemd `TimeoutStartSec` raised 300/360s → 900s for four challenges.
+- [x] `scripts/seed_sessions.py` defaults updated; tests cover provider list,
+      alias mapping, required sessions, and FLAC transcode option.
+- [x] Full suite green (554 passed).
+- [x] Tidal extension 1.2.22 copied to cachyos keeper and NAS extensions;
+      keeper scripts + systemd timeout updated on cachyos; NAS `services` set to
+      `["qobuz","deezer","tidal","amazon"]`.
+- [x] Seeded tidal-web and amazon on cachyos; both session files copied to NAS
+      (active until ~00:07Z), gateway backup cleared.
+- [ ] Ops: rebuild/deploy the bot image on TrueNAS so the container picks up
+      the code changes (`transcode_to`, session aliases/required list).
+

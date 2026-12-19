@@ -88,6 +88,10 @@ def _client_kwargs(cfg: dict) -> dict:
         "max_concurrent_downloads": MAX_CONCURRENT,
         # SpotiFLAC 5.x defaults to True; keep the 1.x tagging behaviour.
         "include_featuring": False,
+        # Tidal can deliver lossless FLAC inside an .m4a (DASH/MP4) container;
+        # the naming, tagging and reconcile code here expects .flac.  SpotiFLAC
+        # skips this when the provider already returned FLAC.
+        "transcode_to": "flac",
         # Pin the installed extensions: the signed session is keyed by the
         # manifest's appVersion, so an automatic extension update can orphan
         # it. Updates are explicit (copy extensions + re-seed when needed).

@@ -83,9 +83,15 @@ failed renewals.
 ### Extension providers and signed sessions
 
 SpotiFLAC 5.x removed the native provider implementations.  Downloads go
-through installed JavaScript extensions (`deezer`, `qobuz-web`, `amazon`), so
-the image includes Node.js.  The extensions authenticate against the Zarz v2
-gateway with a signed session stored in `~/.spotiflac/signed_sessions/`.
+through installed JavaScript extensions (`qobuz-web`, `deezer`, `tidal-web`,
+`amazon`), so the image includes Node.js.  The extensions
+authenticate against the Zarz v2 gateway with a signed session stored in
+`~/.spotiflac/signed_sessions/`.
+
+`downloader._client_kwargs()` passes `transcode_to="flac"`: Tidal may return
+lossless FLAC inside an `.m4a` container, while naming, tagging, cover/lyrics
+and reconcile in this repo are `.flac`-only.  Every configured extension is
+required by `session_refresh.py`; the keeper tracks and renews all four.
 
 A fresh session lasts ~6 hours; a normal refresh extends it by ~4 hours.  The
 gateway also enforces an **absolute ~24h lifetime**: the final refresh returns

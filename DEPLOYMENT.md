@@ -61,8 +61,10 @@ docker-compose -f docker-compose.truenas.yml up -d
 
 The bot has no browser, so a machine with Chromium must mint the new session.
 `scripts/session_keeper.py` checks the NAS status hourly and re-seeds when a
-required session is expired, within 1h of expiry, at the gateway's 24h cap, or
-proactively every 5h.  The proactive seed matters: the gateway can demand a
+required session (`qobuz-web`, `deezer`, `tidal-web`, `amazon`)
+is expired, within 1h of expiry, at the gateway's 24h cap, or proactively every
+5h.  The service timeout is 900s because the keeper may run four Turnstile
+challenges in one pass.  The proactive seed matters: the gateway can demand a
 fresh browser verification for downloads hours before the cap (observed after
 ~8h), and a failed verification clears the session and writes an
 `.auth-backoff` pause.  The keeper also clears that pause after copying a new
@@ -89,7 +91,8 @@ For a one-off renewal:
 
 ```bash
 .venv/bin/python scripts/seed_sessions.py --data-dir ~/.spotiflac \
-  --extensions deezer,qobuz-web --force --non-interactive
+  --extensions qobuz-web,deezer,tidal-web,amazon \
+  --force --non-interactive
 ```
 
 The old session stays valid until the new one is exchanged; the script only
@@ -110,8 +113,9 @@ extensions and a valid session:
 # on the workstation, with the repo venv and a browser
 .venv/bin/python scripts/seed_sessions.py --data-dir ~/.spotiflac
 
-# copy the extension code + the two active session files to the NAS
+# copy the extension code + the active session files to the NAS
 # (the session files are 0600; use sudo/root on both sides)
+# required extensions: qobuz-web, deezer, tidal-web, amazon
 sudo rsync -a ~/.spotiflac/extensions/ root@truenas:/mnt/TB2/VM/spotiflac/extensions/
 sudo scp ~/.spotiflac/signed_sessions/zarz-v2-*.json \
   root@truenas:/mnt/TB2/VM/spotiflac/signed_sessions/

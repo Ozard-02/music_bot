@@ -575,14 +575,14 @@ class TestSessionKeeper:
     def test_maps_configured_services(self, worker):
         assert worker._session_extension_names() == (
             "qobuz-web,deezer,amazon",
-            "qobuz-web,deezer",
+            "qobuz-web,deezer,amazon",
         )
 
     def test_falls_back_when_services_empty(self, worker):
         worker._cfg = {**worker._cfg, "services": []}
         assert worker._session_extension_names() == (
-            "deezer,qobuz-web,amazon",
-            "deezer,qobuz-web",
+            "qobuz-web,deezer,tidal-web,amazon",
+            "qobuz-web,deezer,tidal-web,amazon",
         )
 
     def test_strips_ext_prefix_and_tidal_alias(self, worker):
@@ -590,6 +590,16 @@ class TestSessionKeeper:
         assert worker._session_extension_names() == (
             "tidal-web,deezer",
             "tidal-web,deezer",
+        )
+
+    def test_maps_full_lossless_alias(self, worker):
+        worker._cfg = {
+            **worker._cfg,
+            "services": ["qobuz", "deezer", "tidal", "amazon"],
+        }
+        assert worker._session_extension_names() == (
+            "qobuz-web,deezer,tidal-web,amazon",
+            "qobuz-web,deezer,tidal-web,amazon",
         )
 
 

@@ -78,7 +78,7 @@ def file_log_path(logger: logging.Logger) -> str | None:
 
 
 # Download engine
-DEFAULT_SERVICES = ["qobuz", "deezer", "amazon"]
+DEFAULT_SERVICES = ["qobuz", "deezer", "tidal", "amazon"]
 MAX_CONCURRENT = 2
 PER_TRACK_TIMEOUT = 180  # whole-track budget across every provider + retry
 # Per-request network timeout inside each provider.  SpotiFLAC reuses
