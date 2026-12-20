@@ -22,6 +22,7 @@ spoty_loop/
 ├── search_job.py        # legacy Spotify search subprocess (tests/rollback)
 ├── resolver_match.py    # fuzzy name matching + resolve_search (subprocess only)
 ├── deezer_meta.py       # Deezer URL → TrackMetadata, ISRC enrichment (subprocess)
+├── album_meta.py        # Deezer album matching/hydration for Spotify results (subprocess)
 ├── downloader.py        # download engine: run_url/run_deezer, partition, rename, cover (subprocess)
 ├── spotiflac_patch.py   # import-time SpotiFLAC 5.x monkey-patches (subprocess)
 ├── m3u8.py              # playlist m3u8 + cover (subprocess)
@@ -29,7 +30,8 @@ spoty_loop/
 │
 ├── maintenance.py       # library maintenance: rescan/cover re-embed (subprocess; fix_covers dep)
 ├── scripts/             # CLI tools (fix_metadata, fix_covers, seed_sessions,
-│                        #   session_keeper: re-seed before the 24h cap + copy to NAS)
+│                        #   session_keeper: re-seed before the 24h cap + copy to NAS;
+│                        #   audit_library: read-only metadata consistency report)
 ├── tests/               # pytest suite
 │
 ├── Dockerfile

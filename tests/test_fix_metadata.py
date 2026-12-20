@@ -500,6 +500,76 @@ class TestFixAlbumFolder:
         assert "Madame - CLITO.flac" in res["failed_files"]
 
 
+class TestCanonicalAlbumFix:
+    @pytest.mark.asyncio
+    async def test_moves_to_canonical_artist_album_dedupes_and_uses_one_cover(
+        self, tmp_path, monkeypatch
+    ):
+        lib = tmp_path / "esplor02_Music"
+        old = lib / "Rkomi" / "A MEZZ'ORA DA MILANO"
+        old.mkdir(parents=True)
+        (old / "Rkomi - A MEZZ'ORA DA MILANO.flac").write_bytes(b"single")
+        (old / "Rkomi - A MEZZ'ORA DA MILANO dup.flac").write_bytes(b"dupe")
+        (old / "Rkomi - BASTARDI DI MILANO.flac").write_bytes(b"track3")
+        cfg = {
+            "output_dir": str(lib),
+            "filename_format": "{artist} - {title}",
+            "first_artist_only": True,
+            "use_artist_subfolders": True,
+            "use_album_subfolders": True,
+        }
+        tracks = [
+            _track(album="A MILANO", title="A MEZZ'ORA DA MILANO", album_artist="Rkomi",
+                   artists="Rkomi", track_number=7, total_tracks=9, isrc="ITUM72601026"),
+            _track(album="A MILANO", title="BASTARDI DI MILANO", album_artist="Rkomi",
+                   artists="Rkomi", track_number=3, total_tracks=9, isrc="ITUM72601234"),
+        ]
+        album = {"id": 1143710801, "title": "A MILANO", "artist": {"name": "Rkomi"}}
+        tags = {
+            "Rkomi - A MEZZ'ORA DA MILANO.flac": {"ISRC": "ITUM72601026", "ALBUM": "A MILANO", "ALBUMARTIST": "Rkomi"},
+            "Rkomi - A MEZZ'ORA DA MILANO dup.flac": {"ISRC": "ITUM72601026", "ALBUM": "A MILANO", "ALBUMARTIST": "Rkomi"},
+            "Rkomi - BASTARDI DI MILANO.flac": {"ISRC": "ITUM72601234", "ALBUM": "A MILANO", "ALBUMARTIST": "Rkomi"},
+        }
+        embeds = []
+        covers = []
+
+        async def fake_embed(filepath=None, metadata=None, opts=None, cover_data=None):
+            embeds.append((Path(filepath).name, metadata.album, opts.enrich_providers, cover_data))
+
+        monkeypatch.setattr(
+            "scripts.fix_metadata.resolve_canonical_album",
+            AsyncMock(return_value=(album, tracks)),
+        )
+        monkeypatch.setattr("scripts.fix_metadata.resolve_cover_data", AsyncMock(return_value=b"cover"))
+        monkeypatch.setattr("scripts.fix_metadata.embed_cover", lambda fpath, data: covers.append(data))
+        monkeypatch.setattr("scripts.fix_metadata.retag_core_tags", lambda fpath, track: True)
+        monkeypatch.setattr("scripts.fix_metadata._read_lyrics", lambda path: "")
+        monkeypatch.setattr(
+            "scripts.fix_metadata._read_tag",
+            lambda path, tag: tags.get(Path(path).name, {}).get(tag, ""),
+        )
+        monkeypatch.setattr("SpotiFLAC.core.tagger.embed_metadata_async", fake_embed)
+
+        res = await fix_album_folder(
+            old, apply=True, cfg=cfg, library_root=lib,
+            backup_root=tmp_path / "backup",
+        )
+
+        assert res["fixed"] == 3
+        assert res["deduped"] == 1
+        assert res["moved"] == 2
+        dest = lib / "Rkomi" / "A MILANO"
+        assert sorted(p.name for p in dest.glob("*.flac")) == [
+            "Rkomi - A MEZZ'ORA DA MILANO.flac",
+            "Rkomi - BASTARDI DI MILANO.flac",
+        ]
+        assert not old.exists()
+        assert len(list((tmp_path / "backup").rglob("*.flac"))) == 1
+        assert sorted(covers) == [b"cover", b"cover", b"cover"]
+        assert all(e[2] == ["deezer", "apple", "soundcloud"] for e in embeds)
+        assert all(e[3] == b"cover" for e in embeds)
+
+
 class TestFixLibrary:
     @pytest.mark.asyncio
     async def test_walks_album_folders(self, tmp_path):

@@ -74,11 +74,14 @@ failed renewals.
 | `search_job.py` | Legacy Spotify search entry point (tests/rollback; the Laila API no longer spawns it) |
 | `resolver_match.py` | Fuzzy artist/title matching + `resolve_search` (imports difflib/unicodedata) |
 | `deezer_meta.py` | Deezer track/album/playlist metadata → `TrackMetadata`; real artist name lists, album date, ISRC→album lookup for repair |
-| `downloader.py` | Download engine (`run_url` for Spotify, `run_deezer` for Deezer): resolution, partition, parallel download, rename, cover, in-place tag repair on skip |
+| `downloader.py` | Download engine (`run_url` for Spotify, `run_deezer` for Deezer): resolution, Deezer album hydration, partition, parallel download, rename, album-consistent cover, in-place tag repair on skip |
+| `album_meta.py` | Subprocess-only Deezer album matching/hydration for Spotify-link/search jobs (latest matching edition; ISRC/title scoring; fallback to Spotify) |
 | `spotiflac_patch.py` | Import-time monkey-patches (GitHub version-check skip, console/input silencing, MB no-op, ProgressManager neutralization, shared-group `signed_sessions` mode) |
 | `session_refresh.py` | Refresh the signed `zarz-v2` sessions over HTTP (no browser); run by the worker every 30 minutes |
 | `m3u8.py` | Playlist m3u8 + cover generation (auto-build happens here, not in parent) |
 | `flac_utils.py` | FLAC tag read/write, cover embed/dedupe (httpx/mutagen/pillow live here) |
+| `scripts/audit_library.py` | Read-only library metadata audit (consistency, duplicate ISRC/title/track, split albums, duplicate artist folders) |
+| `scripts/fix_metadata.py` | Album-level `/fixmetadata`: one Deezer album identity per folder, canonical tags/cover, full-path move, LRC sidecars, ISRC dedupe to backups |
 
 ### Extension providers and signed sessions
 

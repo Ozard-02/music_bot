@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import sys
+from pathlib import Path
 
 import spotiflac_patch  # noqa: F401  (import-time side-effects)
 from config import SPOTIFY_BLOCKED_ERROR, setup_logger
@@ -116,6 +117,8 @@ async def _command(spec: dict, logger: logging.Logger) -> dict:
                 spec["folder"], apply=True, progress=progress,
                 lyrics=bool(spec.get("lyrics")),
                 lyrics_providers=spec.get("providers") or None,
+                cfg=cfg,
+                library_root=Path(cfg["output_dir"]) if cfg.get("output_dir") else None,
             )
         except Exception as exc:
             # fix_library() is defensive too, but keep the result shape valid
@@ -127,6 +130,16 @@ async def _command(spec: dict, logger: logging.Logger) -> dict:
                 "failed": 0, "skipped": 0, "would_fix": 0,
                 "details": [], "moved_files": [], "failed_files": [],
             }
+
+    if cmd == "audit_library":
+        from scripts.audit_library import audit_library
+
+        try:
+            return audit_library(spec["folder"])
+        except Exception as exc:
+            logger.exception("audit_library failed")
+            return {"ok": False, "error": str(exc), "flacs": 0, "folders": 0,
+                    "unreadable": 0, "issues": {}, "examples": {}}
 
     if cmd == "sync_lyrics":
         from scripts.sync_lyrics import sync_lyrics
@@ -153,7 +166,7 @@ async def _command(spec: dict, logger: logging.Logger) -> dict:
     raise ValueError(f"unknown command type: {cmd}")
 
 
-_COMMANDS = {"m3u8", "fix_metadata", "sync_lyrics"}
+_COMMANDS = {"m3u8", "fix_metadata", "sync_lyrics", "audit_library"}
 
 
 def main() -> int:

@@ -305,6 +305,28 @@ class TestHandlers:
         assert spec["force"] is True
 
     @pytest.mark.asyncio
+    async def test_audit_command_reports_summary(self, bot, tmp_path):
+        bot._cfg["output_dir"] = str(tmp_path)
+        bot._cfg["commands_folder"] = "esplor02_Music"
+        root = tmp_path / "esplor02_Music"
+        root.mkdir()
+        bot._client.send_message = AsyncMock(return_value={"message_id": 7})
+        bot._client.edit_message = AsyncMock()
+        bot._run_command_job = AsyncMock(return_value=({
+            "ok": False, "flacs": 12, "folders": 3, "issues": {"dup_isrc_in_folder": 2},
+            "examples": {"dup_isrc_in_folder": [{"folder": "X", "values": ["ISRC1"]}]},
+        }, 7))
+
+        await bot._handle_update(_update(text="/audit"))
+
+        spec = bot._run_command_job.call_args.args[1]
+        assert spec["type"] == "audit_library"
+        assert spec["folder"] == str(root)
+        edited = bot._client.edit_message.call_args.args[2]
+        assert "Library audit done" in edited
+        assert "dup_isrc_in_folder: 2" in edited
+
+    @pytest.mark.asyncio
     async def test_mkplaylist_uses_configured_commands_folder(self, bot, tmp_path):
         bot._cfg["output_dir"] = str(tmp_path)
         bot._cfg["commands_folder"] = "esplor02_Music"

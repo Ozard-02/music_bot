@@ -692,3 +692,25 @@ Deezer/Laila downloads; user prefers Deezer values.
 - [x] Released and deployed v1.2.15 (`c0dca58`); TrueNAS `musicbot` RUNNING on
       `ghcr.io/ozard-02/music_loop:1.2.15`, `/api/health` ok, build `c0dca58`,
       all four sessions active; full suite 568 passed.
+
+## Phase 34 — metadata consistency hardening (2026-12-21)
+
+Implemented the six follow-up improvements after the artist-folder cleanup:
+
+- [x] `album_meta.py`: Spotify-link/search downloads are hydrated from Deezer
+      album metadata (ISRC/title/artist scoring, latest matching edition,
+      fallback to original Spotify metadata); `downloader.run_url` downloads
+      hydrated tracks through the SpotiFLAC worker path.
+- [x] `scripts/fix_metadata.py`: album-level canonical Deezer identity per
+      folder, canonical tags + one cover per album, full artist/album path
+      moves within the library root, `.lrc` sidecars, duplicate ISRCs moved to
+      `~/.spotiflac/backups/`, dry-run default preserved.
+- [x] `track_utils.resolve_existing_child()` reuses existing case/punctuation
+      equivalent artist/album folders; source empty parents pruned on rename.
+- [x] Download cover resolution cached per album key (`_fix_cover`) so tracks
+      in one album share identical cover bytes.
+- [x] New read-only `scripts/audit_library.py` + `/audit` Telegram command and
+      `download_job.py` command type.
+- [x] Tests: album hydration, canonical fixmetadata move/dedupe/cover, folder
+      reuse, audit detection, bot audit; full suite 579 passed.
+- [ ] Release/deploy v1.2.16 and verify `/api/health` + startup.

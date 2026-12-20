@@ -24,16 +24,21 @@ import argparse
 import asyncio
 import logging
 import os
+import shutil
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mutagen.flac import FLAC
 
+from album_meta import resolve_canonical_album
 from config import (
     ENRICH_PROVIDERS,
     SCRIPT_MAX_CONCURRENT as MAX_CONCURRENT,
+    data_dir,
+    load_config,
     silence_spotiflac_loggers,
 )
 from deezer_meta import (
@@ -52,7 +57,11 @@ from flac_utils import (
 )
 from resolver_match import best_track_match
 from spotiflac_patch import reset_progress_manager
-from track_utils import sanitize
+from track_utils import (
+    prune_empty_parents,
+    resolve_existing_child,
+    sanitize,
+)
 
 log = logging.getLogger("fix_metadata")
 
@@ -250,6 +259,219 @@ def _move_file(src: Path, dest_dir: Path) -> Path:
     return dest
 
 
+async def _canonical_album_for_tags(
+    isrcs: list[str],
+    album_title: str,
+    album_artist: str,
+    cache: dict,
+):
+    """Resolve one Deezer album for the whole folder (when tags identify it)."""
+    if not album_title or not album_artist:
+        return None
+    key = ("canonical-album", album_title.casefold(), album_artist.casefold())
+    if key in cache:
+        return cache[key]
+    try:
+        found = await resolve_canonical_album(
+            isrcs, album_title, album_artist, timeout=12
+        )
+    except Exception as exc:  # noqa: BLE001 - fallback to per-file path
+        log.debug("Canonical Deezer album lookup failed for %s: %s", album_title, exc)
+        found = None
+    cache[key] = found
+    return found
+
+
+def _canonical_target_path(track, cfg: dict, library_root: Path) -> Path:
+    first_artist_only = bool(cfg.get("first_artist_only", True))
+    artist = sanitize(track.first_artist if first_artist_only else track.artists)
+    album_artist = sanitize(track.album_artist)
+    album = sanitize(track.album)
+    title = sanitize(track.title)
+    filename = cfg.get("filename_format", "{artist} - {title}").format(
+        artist=artist, title=title
+    )
+    artist_dir = resolve_existing_child(library_root, album_artist)
+    album_dir = resolve_existing_child(library_root / artist_dir, album)
+    return library_root / artist_dir / album_dir / f"{filename}.flac"
+
+
+def _backup_file(path: Path, library_root: Path, backup_root: Path) -> Path:
+    try:
+        rel = path.relative_to(library_root)
+    except ValueError:
+        rel = Path(path.name)
+    dest = backup_root / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest = dest.with_name(f"{dest.stem}.{int(time.time())}{dest.suffix}")
+    shutil.move(str(path), str(dest))
+    lrc = path.with_suffix(".lrc")
+    if lrc.is_file():
+        lrc_dest = dest.with_suffix(".lrc")
+        if lrc_dest.exists():
+            lrc_dest = lrc_dest.with_name(f"{lrc_dest.stem}.{int(time.time())}{lrc_dest.suffix}")
+        shutil.move(str(lrc), str(lrc_dest))
+    return dest
+
+
+def _prune_after_backup(path: Path, library_root: Path) -> None:
+    prune_empty_parents(path, library_root)
+
+
+def _move_with_lrc(src: Path, dest: Path, library_root: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        raise FileExistsError(str(dest))
+    os.rename(src, dest)
+    src_lrc = src.with_suffix(".lrc")
+    dest_lrc = dest.with_suffix(".lrc")
+    if src_lrc.is_file() and src_lrc != dest_lrc and not dest_lrc.exists():
+        try:
+            os.rename(src_lrc, dest_lrc)
+        except OSError:
+            shutil.move(str(src_lrc), str(dest_lrc))
+    prune_empty_parents(src, library_root)
+    return dest
+
+
+async def _fix_canonical_folder(
+    folder: Path,
+    flacs: list[Path],
+    found,
+    *,
+    apply: bool,
+    cfg: dict | None,
+    library_root: Path,
+    backup_root: Path | None,
+    progress,
+    logger: logging.Logger,
+    lyrics: bool,
+    lyrics_providers: list[str] | None,
+    cache: dict,
+) -> dict:
+    """Apply one Deezer album identity/cover to every matched FLAC and move
+    files to the canonical artist/album path inside the library root."""
+    from SpotiFLAC.core.tagger import EmbedOptions, embed_metadata_async
+
+    llog = logger
+    _album, tracks = found
+    by_isrc = {
+        str(getattr(t, "isrc", "") or "").upper(): t
+        for t in tracks
+        if getattr(t, "isrc", "")
+    }
+    cfg = cfg or {
+        "output_dir": str(library_root),
+        "filename_format": "{artist} - {title}",
+        "first_artist_only": True,
+    }
+    res = {
+        "total": len(flacs), "fixed": 0, "moved": 0, "deduped": 0,
+        "failed": 0, "skipped": 0, "would_fix": 0,
+        "details": [], "moved_files": [], "failed_files": [],
+    }
+    cover_data = None
+    if tracks:
+        try:
+            cover_data = await resolve_cover_data(tracks[0])
+        except Exception:
+            cover_data = None
+    seen_isrc: set[str] = set()
+    move_lock = asyncio.Lock()
+
+    async def process(fpath: Path) -> None:
+        try:
+            isrc = _read_tag(fpath, "ISRC").upper()
+            track = by_isrc.get(isrc)
+            if track is None:
+                res["skipped"] += 1
+                res["details"].append(
+                    f"SKIP {fpath.name} — ISRC {isrc or '(none)'} not on canonical album"
+                )
+                return
+            target = _canonical_target_path(track, cfg, library_root)
+            if not apply:
+                res["would_fix"] += 1
+                res["details"].append(
+                    f"OK   {fpath.name} — {track.album} / {track.album_artist}"
+                    + (f" -> {target.relative_to(library_root)}" if target != fpath else "")
+                )
+                return
+            old_lyrics = _read_lyrics(fpath)
+            await embed_metadata_async(
+                filepath=str(fpath),
+                metadata=track,
+                opts=EmbedOptions(
+                    enrich=True,
+                    enrich_providers=list(ENRICH_PROVIDERS),
+                    embed_lyrics=lyrics,
+                    lyrics_providers=list(lyrics_providers or []),
+                    cover_url=track.cover_url or "",
+                ),
+                cover_data=cover_data,
+            )
+            if cover_data:
+                await asyncio.to_thread(embed_cover, fpath, cover_data)
+            try:
+                await asyncio.to_thread(retag_core_tags, fpath, track)
+            except Exception as exc:
+                llog.debug("  core-tag alignment failed for %s: %s", fpath.name, exc)
+            if old_lyrics and not _read_lyrics(fpath):
+                _write_lyrics(fpath, old_lyrics)
+            if lyrics:
+                lrc = read_lrc(fpath)
+                if lrc:
+                    write_lrc_sidecar(fpath, lrc)
+            res["fixed"] += 1
+
+            async with move_lock:
+                if isrc in seen_isrc:
+                    if backup_root is None:
+                        raise RuntimeError("no backup directory for duplicate")
+                    backup = _backup_file(fpath, library_root, backup_root)
+                    prune_empty_parents(fpath, library_root)
+                    res["deduped"] += 1
+                    res["details"].append(f"DUP  {fpath.name} -> {backup}")
+                    return
+                seen_isrc.add(isrc)
+                if fpath.resolve() != target.resolve():
+                    if target.exists():
+                        if backup_root is None:
+                            raise RuntimeError("no backup directory for duplicate")
+                        backup = _backup_file(fpath, library_root, backup_root)
+                        prune_empty_parents(fpath, library_root)
+                        res["deduped"] += 1
+                        res["details"].append(f"DUP  {fpath.name} -> {backup} (target exists)")
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        moved = _move_with_lrc(fpath, target, library_root)
+                        res["moved"] += 1
+                        res["moved_files"].append(str(moved))
+                        res["details"].append(f"MOVED {fpath.name} -> {moved.relative_to(library_root)}")
+                else:
+                    res["details"].append(f"OK   {fpath.name}")
+        except Exception as exc:
+            res["failed"] += 1
+            res["failed_files"].append(fpath.name)
+            res["details"].append(f"FAIL {fpath.name} — {exc}")
+            llog.warning("  FAIL %s — %s", fpath.name, exc)
+        finally:
+            done = res["fixed"] + res["failed"] + res["skipped"] + res["would_fix"] + res["deduped"]
+            if progress and len(flacs):
+                await progress(min(done, len(flacs)), len(flacs), fpath.name)
+
+    await asyncio.gather(*[process(f) for f in flacs])
+    if progress:
+        await progress(len(flacs), len(flacs), "Done")
+    llog.info(
+        "Folder %s — canonical %s; %d files: %d fixed, %d moved, %d deduped, %d failed, %d skipped",
+        folder.name, _album.get("title", "?"), len(flacs), res["fixed"],
+        res["moved"], res["deduped"], res["failed"], res["skipped"],
+    )
+    return res
+
+
 async def fix_album_folder(
     folder: Path,
     *,
@@ -258,6 +480,9 @@ async def fix_album_folder(
     logger: logging.Logger | None = None,
     lyrics: bool = False,
     lyrics_providers: list[str] | None = None,
+    cfg: dict | None = None,
+    library_root: Path | None = None,
+    backup_root: Path | None = None,
 ) -> dict:
     """Re-tag every FLAC directly inside `folder`."""
     llog = logger or log
@@ -267,6 +492,35 @@ async def fix_album_folder(
     if total == 0:
         return {"total": 0, "fixed": 0, "moved": 0, "failed": 0, "skipped": 0,
                 "would_fix": 0, "details": [], "moved_files": [], "failed_files": []}
+
+    library_root = Path(library_root) if library_root is not None else Path(
+        (cfg or {}).get("output_dir") or folder.parent
+    )
+    isrc_tags = []
+    album_titles = []
+    album_artists = []
+    for p in flacs:
+        try:
+            isrc_tags.append(_read_tag(p, "ISRC").upper())
+            album_titles.append(_read_tag(p, "ALBUM"))
+            album_artists.append(_read_tag(p, "ALBUMARTIST"))
+        except Exception:
+            pass
+    isrcs = [v for v in dict.fromkeys(isrc_tags) if v]
+    folder_album = _majority(album_titles)
+    folder_artist = _majority(album_artists)
+    if isrcs and folder_album and folder_artist:
+        canonical_cache: dict = {}
+        found = await _canonical_album_for_tags(
+            isrcs, folder_album, folder_artist, canonical_cache
+        )
+        if found:
+            return await _fix_canonical_folder(
+                folder, flacs, found, apply=apply, cfg=cfg,
+                library_root=library_root, backup_root=backup_root,
+                progress=progress, logger=llog, lyrics=lyrics,
+                lyrics_providers=lyrics_providers, cache=canonical_cache,
+            )
 
     from SpotiFLAC.client import SpotifyMetadataClient
     from SpotiFLAC.core.tagger import embed_metadata_async, EmbedOptions
@@ -460,6 +714,8 @@ async def fix_library(
     lyrics: bool = False,
     lyrics_providers: list[str] | None = None,
     max_folders: int = 2,
+    cfg: dict | None = None,
+    library_root: Path | None = None,
 ) -> dict:
     """Walk `root` and re-tag every album folder (dir containing FLACs).
 
@@ -469,9 +725,13 @@ async def fix_library(
     """
     llog = logger or log
     root = Path(root)
+    library_root = Path(library_root) if library_root is not None else (
+        Path(cfg["output_dir"]) if cfg and cfg.get("output_dir") else root
+    )
     agg = {"folders": 0, "total": 0, "fixed": 0, "moved": 0,
-           "failed": 0, "skipped": 0, "would_fix": 0,
+           "failed": 0, "skipped": 0, "would_fix": 0, "deduped": 0,
            "details": [], "moved_files": [], "failed_files": []}
+    backup_root = data_dir() / "backups" / f"fixmetadata_{int(time.time())}" if apply else None
 
     try:
         folders = [d for d in [root, *root.rglob("*")] if d.is_dir()]
@@ -510,12 +770,13 @@ async def fix_library(
                 sub = await fix_album_folder(
                     folder, apply=apply, progress=None, logger=llog,
                     lyrics=lyrics, lyrics_providers=lyrics_providers,
+                    cfg=cfg, library_root=library_root, backup_root=backup_root,
                 )
             except Exception as exc:
                 llog.exception("Folder %s failed", folder)
                 sub = {
                     "total": 0, "fixed": 0, "moved": 0, "failed": 1,
-                    "skipped": 0, "would_fix": 0, "details": [],
+                    "skipped": 0, "would_fix": 0, "deduped": 0, "details": [],
                     "moved_files": [], "failed_files": [str(folder)],
                 }
                 async with agg_lock:
@@ -524,8 +785,8 @@ async def fix_library(
                     agg["details"].append(f"FAIL {folder} — {exc}")
             else:
                 async with agg_lock:
-                    for key in ("total", "fixed", "moved", "failed", "skipped", "would_fix"):
-                        agg[key] += sub[key]
+                    for key in ("total", "fixed", "moved", "failed", "skipped", "would_fix", "deduped"):
+                        agg[key] += sub.get(key, 0)
                     agg["details"].extend(sub["details"])
                     agg["moved_files"].extend(sub["moved_files"])
                     agg["failed_files"].extend(sub["failed_files"])
@@ -581,14 +842,20 @@ async def _main() -> None:
     mode = "APPLY" if args.apply else "DRY-RUN"
     log.info("=== fix_metadata %s: %s ===", mode, target)
 
+    cfg = load_config(log)
+    configured_root = Path(cfg.get("output_dir") or target)
+    try:
+        library_root = configured_root if target.resolve().is_relative_to(configured_root.resolve()) else target
+    except OSError:
+        library_root = target
     res = await fix_library(
         target, apply=args.apply, logger=log, lyrics=args.lyrics,
-        max_folders=args.parallel,
+        max_folders=args.parallel, cfg=cfg, library_root=library_root,
     )
 
     log.info("")
     log.info("=== Results ===")
-    for key in ("folders", "total", "fixed", "would_fix", "moved", "failed", "skipped"):
+    for key in ("folders", "total", "fixed", "would_fix", "moved", "deduped", "failed", "skipped"):
         if key in res:
             log.info("  %s: %d", key, res[key])
     if res["details"]:

@@ -322,7 +322,10 @@ async def _details(
     return list(await asyncio.gather(*(one(item) for item in basics)))
 
 
-async def _album_tracks(client: httpx.AsyncClient, album_id: str) -> list[TrackMetadata]:
+async def _album_bundle(
+    client: httpx.AsyncClient, album_id: str
+) -> tuple[dict, list[TrackMetadata]]:
+    """Raw Deezer album dict + every track with full album context."""
     album = await _get(client, f"/album/{album_id}")
     # The embedded tracks object stops at 25; this endpoint returns the whole
     # album (314 tracks in the Mozart box-set test) and includes ISRC.
@@ -343,7 +346,7 @@ async def _album_tracks(client: httpx.AsyncClient, album_id: str) -> list[TrackM
     total_discs = max(
         (int(item.get("disk_number") or 1) for item in details), default=1
     )
-    return [
+    tracks = [
         _track_metadata(
             item,
             album=album,
@@ -353,6 +356,12 @@ async def _album_tracks(client: httpx.AsyncClient, album_id: str) -> list[TrackM
         )
         for index, item in enumerate(details)
     ]
+    return album, tracks
+
+
+async def _album_tracks(client: httpx.AsyncClient, album_id: str) -> list[TrackMetadata]:
+    _album, tracks = await _album_bundle(client, album_id)
+    return tracks
 
 
 async def _playlist_tracks(
@@ -452,3 +461,11 @@ async def fetch_album_tracks(
     """Full, ordered track list for a Deezer album id (with album artist)."""
     async with _client(timeout) as client:
         return await _album_tracks(client, str(album_id))
+
+
+async def fetch_album_bundle(
+    album_id: str, timeout: int = DEFAULT_TIMEOUT
+) -> tuple[dict, list[TrackMetadata]]:
+    """Deezer album dict and its full ordered track list."""
+    async with _client(timeout) as client:
+        return await _album_bundle(client, str(album_id))

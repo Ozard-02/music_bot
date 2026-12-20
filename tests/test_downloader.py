@@ -357,6 +357,46 @@ class TestRunUrl:
     ALBUM_URL = "https://open.spotify.com/album/alb123"
 
     @pytest.mark.asyncio
+    async def test_hydrated_deezer_metadata_downloaded_via_worker(self, config, logger, monkeypatch):
+        from types import SimpleNamespace
+
+        from downloader import hydrate_tracks_from_deezer as _unused  # noqa: F401
+
+        original = _mock_track("abc123", "Test Track")
+        canonical = _mock_track(
+            "deezer-999", "Test Track", first_artist="Artist",
+            album_artist="Artist", album="Canonical Album",
+        )
+        client = _make_client(track_return=original, download_return=[], cfg=config)
+        calls = []
+
+        async def fake_worker(tracks, *args, **kwargs):
+            calls.append(list(tracks))
+            p = Path(config["output_dir"]) / track_relative_path(tracks[0], config)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"f")
+            return []
+
+        client._downloader = SimpleNamespace(_run_worker_async=fake_worker)
+        monkeypatch.setattr(
+            "downloader.hydrate_tracks_from_deezer",
+            AsyncMock(return_value=[canonical]),
+        )
+        with (
+            patch("SpotiFLAC.AsyncSpotiFLAC") as mock_cls,
+            patch("SpotiFLAC.core.spotify_metadata.parse_spotify_url") as mock_parse,
+        ):
+            mock_parse.return_value = {"type": "track", "id": "abc123"}
+            mock_cls.return_value.__aenter__ = AsyncMock(return_value=client)
+            mock_cls.return_value.__aexit__ = AsyncMock()
+
+            result = await run_url(self.TRACK_URL, config, logger)
+
+        assert result.ok == 1
+        assert calls == [[canonical]]
+        client.download_track.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_track_success(self, config, logger):
         track = _mock_track("abc123", "Test Track")
         with (

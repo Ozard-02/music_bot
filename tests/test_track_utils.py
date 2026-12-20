@@ -29,3 +29,39 @@ def test_never_prunes_outside_root(tmp_path):
     # does not belong to root.
     assert (tmp_path / "outside" / "sub").exists()
     assert (tmp_path / "outside").exists()
+
+
+def test_track_relative_path_reuses_existing_case_equivalent_artist_and_album(tmp_path):
+    from SpotiFLAC.core.models import TrackMetadata
+    from track_utils import track_relative_path
+
+    (tmp_path / "Mace" / "SANGHA").mkdir(parents=True)
+    cfg = {
+        "output_dir": str(tmp_path),
+        "filename_format": "{artist} - {title}",
+        "first_artist_only": True,
+    }
+    track = TrackMetadata(
+        id="t1", title="Marika", artists="MACE", album="SANGHA",
+        album_artist="MACE", first_artist="MACE", first_album_artist="MACE",
+        track_number=1, total_tracks=1,
+    )
+    assert track_relative_path(track, cfg) == "Mace/SANGHA/MACE - Marika.flac"
+
+
+def test_track_relative_path_reuses_existing_album_case_variant(tmp_path):
+    from SpotiFLAC.core.models import TrackMetadata
+    from track_utils import track_relative_path
+
+    (tmp_path / "Mace" / "SANGHA").mkdir(parents=True)
+    cfg = {
+        "output_dir": str(tmp_path),
+        "filename_format": "{artist} - {title}",
+        "first_artist_only": True,
+    }
+    track = TrackMetadata(
+        id="t1", title="Marika", artists="Mace", album="Sangha",
+        album_artist="Mace", first_artist="Mace", first_album_artist="Mace",
+        track_number=1, total_tracks=1,
+    )
+    assert track_relative_path(track, cfg) == "Mace/SANGHA/Mace - Marika.flac"

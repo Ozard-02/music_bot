@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,50 @@ def sanitize(text: str, fallback: str = "Unknown") -> str:
     return cleaned or fallback
 
 
+def folder_key(value: object) -> str:
+    """Case/punctuation/accent-insensitive key for reusing artist/album dirs.
+
+    Falls back to plain NFKC + casefold for scripts whose names have no Latin
+    characters, so non-Latin artists never collapse into one empty key.
+    """
+    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
+    if not raw:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", raw)
+    ascii_text = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    key = re.sub(r"[^0-9a-z]+", " ", ascii_text.casefold()).strip()
+    if key:
+        return key
+    return re.sub(r"\s+", " ", raw.casefold())
+
+
+def resolve_existing_child(parent: Path, name: str) -> str:
+    """Reuse an existing directory matching `name` by folder_key, if any."""
+    try:
+        if (parent / name).is_dir():
+            return name
+        if not parent.is_dir():
+            return name
+    except OSError:
+        return name
+    key = folder_key(name)
+    if not key:
+        return name
+    matches: list[str] = []
+    try:
+        for entry in parent.iterdir():
+            try:
+                if entry.is_dir() and not entry.name.startswith(".") and folder_key(entry.name) == key:
+                    matches.append(entry.name)
+            except OSError:
+                continue
+    except OSError:
+        return name
+    if not matches:
+        return name
+    return sorted(matches)[0]
+
+
 def _make_relative_path(track: TrackMetadata, cfg: dict) -> str:
     _san = sanitize
     artist = _san(track.first_artist if cfg["first_artist_only"] else track.artists)
@@ -33,7 +78,14 @@ def _make_relative_path(track: TrackMetadata, cfg: dict) -> str:
     album = _san(track.album)
     title = _san(track.title)
     filename = cfg["filename_format"].format(artist=artist, title=title)
-    return str(Path(album_artist) / album / f"{filename}.flac")
+    root_raw = cfg.get("output_dir")
+    if root_raw:
+        root = Path(root_raw)
+        artist_dir = resolve_existing_child(root, album_artist)
+        album_dir = resolve_existing_child(root / artist_dir, album)
+    else:
+        artist_dir, album_dir = album_artist, album
+    return str(Path(artist_dir) / album_dir / f"{filename}.flac")
 
 
 def track_relative_path(track: TrackMetadata, cfg: dict) -> str:

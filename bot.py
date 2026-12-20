@@ -174,6 +174,8 @@ class Bot:
             await self._fixmetadata(chat_id, user, args)
         elif command == "synclyrics":
             await self._synclyrics(chat_id, user, args)
+        elif command == "audit":
+            await self._audit(chat_id, user, args)
         elif command == "rmplaylist":
             await self._rmplaylist(chat_id, user, args)
         elif command == "spotify":
@@ -612,6 +614,7 @@ class Bot:
             f"  Folders: {result.get('folders', 0)}",
             f"  Re-tagged: {result.get('fixed', 0)}",
             f"  Moved: {result.get('moved', 0)}",
+            f"  Deduped: {result.get('deduped', 0)}",
             f"  Failed: {result.get('failed', 0)}",
             f"  🎤 Lyrics: {'fetched' if lyrics else 'kept as-is'}",
         ]
@@ -723,6 +726,42 @@ class Bot:
             "rmplaylist %s: %d/%d deleted, %d not_found, %d pruned",
             result["name"], result["deleted"], result["total"], result["not_found"], result["pruned"],
         )
+
+    async def _audit(self, chat_id: int, user: dict, args: str) -> None:
+        """Read-only metadata consistency report for a library folder."""
+        ucfg = _commands_cfg(self._qm, self._cfg, user)
+        root = Path(ucfg["output_dir"])
+        folder, _unused = await self._command_folder(chat_id, root, args, "--unused")
+        if folder is None:
+            return
+        result, message_id = await self._run_command_job(chat_id, {
+            "type": "audit_library", "folder": str(folder), "cfg": ucfg,
+            "header": f"🔎 <b>Library audit</b>\n  Scanning <code>{esc(folder)}</code>…",
+        })
+        if result is None:
+            return
+        if result.get("error"):
+            await self._command_error(chat_id, message_id, "Library audit failed", result)
+            return
+        issues = result.get("issues") or {}
+        lines = [
+            "✅ <b>Library audit done</b>",
+            f"  Files: {result.get('flacs', 0)} · Folders: {result.get('folders', 0)}",
+        ]
+        if not issues:
+            lines.append("  No metadata inconsistencies found.")
+        else:
+            lines.append("  ⚠️ Issues:")
+            for kind, count in list(issues.items())[:_MAX_LISTED_FILES]:
+                lines.append(f"  • {esc(kind)}: {count}")
+        examples = result.get("examples") or {}
+        if examples:
+            lines.append("  Examples:")
+            for kind, rows in list(examples.items())[:3]:
+                for row in (rows or [])[:1]:
+                    lines.append(f"    <code>{esc(str(row)[:180])}</code>")
+        if message_id:
+            await self._client.edit_message(chat_id, message_id, "\n".join(lines)[:4000])
 
     async def _handle_text(self, chat_id: int, user: dict, text: str) -> None:
         entries = parse_inputs(text)

@@ -15,6 +15,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from album_meta import hydrate_tracks_from_deezer
 from config import (
     ENRICH_PROVIDERS,
     MAX_CONCURRENT,
@@ -43,6 +44,7 @@ from flac_utils import (
 from track_utils import (
     on_disk_relative_path,
     partition_tracks,
+    prune_empty_parents,
     spotiflac_track_relative_path,
     track_relative_path,
 )
@@ -133,6 +135,19 @@ async def run_url(
                 return DownloadResult(failed=1, failed_tracks=[("", url, err)], total=1)
         else:
             _, tracks = await client.get_playlist(url)
+        original = list(tracks)
+        try:
+            tracks = await hydrate_tracks_from_deezer(tracks)
+        except Exception as exc:  # noqa: BLE001 - hydration must never block downloads
+            logger.debug("Deezer album hydration skipped: %s", exc)
+            tracks = original
+        download_one = None
+        if any(new is not old for new, old in zip(tracks, original)):
+            # Deezer metadata matched: download using those canonical tracks
+            # instead of letting SpotiFLAC re-resolve the Spotify URL.
+            download_one = lambda track: _download_metadata(
+                client, track, is_album=parsed["type"] == "album"
+            )
         return await _download_tracks(
             client,
             tracks,
@@ -141,6 +156,7 @@ async def run_url(
             skip_titles,
             progress_cb,
             failure_cb,
+            download_one=download_one,
             retag_existing=parsed["type"] in ("track", "album"),
         )
 
@@ -232,7 +248,17 @@ async def _fix_cover(track, cfg: dict, logger: logging.Logger) -> None:
     fpath = Path(cfg["output_dir"]) / rel
 
     try:
-        data = await resolve_cover_data(track)
+        cache = cfg.setdefault("_album_cover_cache", {})
+        key = (
+            str(getattr(track, "album_artist", "") or ""),
+            str(getattr(track, "album", "") or ""),
+            str(getattr(track, "cover_url", "") or ""),
+        )
+        if key in cache:
+            data = cache[key]
+        else:
+            data = await resolve_cover_data(track)
+            cache[key] = data
         if data is None:
             return
         await asyncio.to_thread(embed_cover, fpath, data)
@@ -336,9 +362,9 @@ def _rename_after_download(track, cfg: dict, logger: logging.Logger, started: fl
         orig_path.parent.mkdir(parents=True, exist_ok=True)
         spoti_path.rename(orig_path)
         logger.info("Renamed %s -> %s", spoti_rel, orig_rel)
-        # Do NOT prune SpotiFLAC's now-empty artist/album dirs here: another
-        # concurrent download may still be writing into the same folder. The
-        # empty dirs are harmless; maintenance/scripts prune them later.
+        # Remove only now-empty source parents (rmdir fails if a concurrent
+        # download still uses them, so this is safe under parallelism).
+        prune_empty_parents(spoti_path, Path(cfg["output_dir"]))
     except Exception as exc:
         logger.warning("Rename %s -> %s failed: %s", spoti_rel, orig_rel, exc)
 
