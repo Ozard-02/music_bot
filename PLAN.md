@@ -661,3 +661,19 @@ file was never actually cleared.
 - [x] Released and deployed v1.2.13 (`157d6ed`); TrueNAS `musicbot` RUNNING on
       `ghcr.io/ozard-02/music_loop:1.2.13`, `/api/health` ok with build
       `157d6ed`, all four sessions active after restart; full suite 558 passed.
+
+## Phase 32 — file-command library folder (2026-12-20)
+
+Telegram downloads land in the caller's `{username}_Music` folder, while the
+main Navidrome/Laila library is the profile folder `esplor02_Music`.  File
+commands were confined to the Telegram folder, so they never touched the main
+library.
+
+- [x] `config.py` reads optional `commandsFolder` (single safe folder name,
+      invalid values logged and ignored) and exposes `commands_folder`.
+- [x] `bot.py` `_commands_cfg()` picks `commands_folder` when set, else the
+      caller's Telegram folder; used by `/mkplaylist`, `/fixmetadata`,
+      `/synclyrics`, `/rmplaylist`.  Downloads/search queueing unchanged.
+- [x] Escape checks stay relative to the selected library; full suite green.
+- [x] Added `"commandsFolder": "esplor02_Music"` to NAS and local config.json.
+- [ ] Release/deploy v1.2.14 and verify `/api/health` + startup.

@@ -259,6 +259,92 @@ class TestHandlers:
         assert "boom" in edited
 
     @pytest.mark.asyncio
+    async def test_fixmetadata_uses_configured_commands_folder(self, bot, tmp_path):
+        bot._cfg["output_dir"] = str(tmp_path)
+        bot._cfg["commands_folder"] = "esplor02_Music"
+        root = tmp_path / "esplor02_Music"
+        (root / "Album").mkdir(parents=True)
+        bot._client.send_message = AsyncMock(return_value={"message_id": 7})
+        bot._client.edit_message = AsyncMock()
+        bot._run_command_job = AsyncMock(return_value=(
+            {"folders": 1, "fixed": 2, "moved": 0, "failed": 0,
+             "failed_files": [], "moved_files": []}, 7))
+
+        await bot._handle_update(_update(text="/fixmetadata"))
+        assert bot._run_command_job.call_args.args[1]["folder"] == str(root)
+
+        await bot._handle_update(_update(text="/fixmetadata Album --lyrics"))
+        spec = bot._run_command_job.call_args.args[1]
+        assert spec["folder"] == str(root / "Album")
+        assert spec["lyrics"] is True
+
+        bot._client.send_message = AsyncMock()
+        bot._run_command_job.reset_mock()
+        other = tmp_path / "Espo02_Music"
+        other.mkdir()
+        await bot._handle_update(_update(text="/fixmetadata ../Espo02_Music"))
+        bot._run_command_job.assert_not_awaited()
+        assert "inside your library" in bot._client.send_message.call_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_synclyrics_uses_configured_commands_folder(self, bot, tmp_path):
+        bot._cfg["output_dir"] = str(tmp_path)
+        bot._cfg["commands_folder"] = "esplor02_Music"
+        root = tmp_path / "esplor02_Music"
+        (root / "Album").mkdir(parents=True)
+        bot._client.send_message = AsyncMock(return_value={"message_id": 7})
+        bot._client.edit_message = AsyncMock()
+        bot._run_command_job = AsyncMock(return_value=(
+            {"total": 0, "fixed": 0, "sidecars": 0, "kept": 0,
+             "no_lyrics": 0, "skipped": 0, "failed": 0,
+             "would_fix": 0, "details": [], "failed_files": []}, 7))
+
+        await bot._handle_update(_update(text="/synclyrics Album --force"))
+        spec = bot._run_command_job.call_args.args[1]
+        assert spec["folder"] == str(root / "Album")
+        assert spec["force"] is True
+
+    @pytest.mark.asyncio
+    async def test_mkplaylist_uses_configured_commands_folder(self, bot, tmp_path):
+        bot._cfg["output_dir"] = str(tmp_path)
+        bot._cfg["commands_folder"] = "esplor02_Music"
+        root = tmp_path / "esplor02_Music"
+        root.mkdir()
+        bot._client.send_message = AsyncMock(return_value={"message_id": 7})
+        bot._client.edit_message = AsyncMock()
+        result = {
+            "path": str(root / "Mix.m3u8"), "playlist_name": "Mix",
+            "total_tracks": 1, "exist_on_disk": 1, "missing_count": 0,
+            "missing_log_path": None, "cover_path": None,
+        }
+        bot._run_command_job = AsyncMock(return_value=(result, 7))
+
+        await bot._handle_update(_update(text="/mkplaylist https://open.spotify.com/playlist/abc"))
+        assert bot._run_command_job.call_args.args[1]["cfg"]["output_dir"] == str(root)
+
+        await bot._handle_update(_update(text="/mkplaylist Empty Mix"))
+        assert (root / "Empty Mix.m3u8").is_file()
+        assert not (tmp_path / "espo_Music" / "Empty Mix.m3u8").exists()
+
+    @pytest.mark.asyncio
+    async def test_rmplaylist_uses_configured_commands_folder(self, bot, tmp_path):
+        bot._cfg["output_dir"] = str(tmp_path)
+        bot._cfg["commands_folder"] = "esplor02_Music"
+        root = tmp_path / "esplor02_Music"
+        (root / "Album").mkdir(parents=True)
+        flac = root / "Album" / "Artist - Song.flac"
+        flac.write_bytes(b"f")
+        (root / "Trash.m3u8").write_text(
+            "#EXTM3U\nAlbum/Artist - Song.flac\n", encoding="utf-8"
+        )
+        bot._client.send_message = AsyncMock()
+
+        await bot._handle_update(_update(text="/rmplaylist Trash"))
+
+        assert not flac.exists()
+        assert (root / "Trash.m3u8").read_text(encoding="utf-8") == "#EXTM3U\n"
+
+    @pytest.mark.asyncio
     async def test_synclyrics_builds_command(self, bot, tmp_path):
         folder = tmp_path / "espo_Music" / "Album"
         folder.mkdir(parents=True)

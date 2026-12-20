@@ -19,6 +19,8 @@ docker compose logs -f music-bot
   The gateway caps a session at **~24h**, so a browser machine must create a
   new one before the cap. `scripts/session_keeper.py` does that automatically
   every 15 minutes (see below). The bot itself never runs a browser.
+- `config.json` `commandsFolder` (e.g. `esplor02_Music`) targets the Telegram file
+  commands (`/mkplaylist`, `/fixmetadata`, `/synclyrics`, `/rmplaylist`) at that library.
 - One container: `music-bot` runs the Telegram bot and, with `RUN_API=1`
   (set by compose), the HTTP API on port `8099` in a daemon thread. The
   standalone `python api.py` service remains supported.
@@ -36,7 +38,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.13`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.14`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -158,15 +160,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.13`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.14`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.13
-git push origin v1.2.13
-# docker-compose.truenas.yml already defaults to :1.2.13
+git tag v1.2.14
+git push origin v1.2.14
+# docker-compose.truenas.yml already defaults to :1.2.14
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC

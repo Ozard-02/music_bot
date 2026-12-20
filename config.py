@@ -108,6 +108,16 @@ SPOTIFY_BLOCK_PAUSE = 1800  # 30min
 SCRIPT_MAX_CONCURRENT = 5  # default for utility scripts
 
 
+def _clean_folder_name(value: object) -> str:
+    """A safe single folder name under the music root, or empty."""
+    raw = str(value or "").strip()
+    if not raw or raw.startswith("."):
+        return ""
+    if "/" in raw or "\\" in raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return ""
+    return raw
+
+
 def load_config(logger: logging.Logger) -> dict:
     path = os.path.expanduser("~/.spotiflac/config.json")
     try:
@@ -120,6 +130,12 @@ def load_config(logger: logging.Logger) -> dict:
         logger.warning("Config parse error at %s: %s, using defaults", path, e)
         cfg = {}
     folder_template = cfg.get("folderTemplate", "{album_artist}/{album}")
+    commands_folder = _clean_folder_name(cfg.get("commandsFolder"))
+    if cfg.get("commandsFolder") and not commands_folder:
+        logger.warning(
+            "Ignoring invalid commandsFolder %r (must be one folder name)",
+            cfg.get("commandsFolder"),
+        )
     services = cfg.get("services", DEFAULT_SERVICES)
     if isinstance(services, str):
         services = [s.strip() for s in services.split(",")]
@@ -134,6 +150,7 @@ def load_config(logger: logging.Logger) -> dict:
         "embed_lyrics": cfg.get("embedLyrics", True),
         "lyrics_providers": cfg.get("lyricsProviders") or [],
         "quality": cfg.get("tidalQuality", "LOSSLESS"),
+        "commands_folder": commands_folder,
         "services": services,
         "max_download_timeout": int(cfg.get("maxDownloadTimeout", MAX_DOWNLOAD_TIMEOUT)),
         "stall_timeout": int(cfg.get("stallTimeoutSeconds", STALL_TIMEOUT)),

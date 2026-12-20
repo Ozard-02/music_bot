@@ -122,6 +122,9 @@ Telegram warning. Sessions are per installation/extension version, so an
 extension update may require a fresh seed.
 
 Provider order, quality, and download options go in `~/.spotiflac/config.json`.
+Setting `"commandsFolder": "esplor02_Music"` makes the Telegram file commands
+(`/mkplaylist`, `/fixmetadata`, `/synclyrics`, `/rmplaylist`) operate on that
+library folder; downloads still go to the Telegram user's own folder.
 The default chain is `qobuz, deezer, tidal, amazon`.  Tidal can return
 lossless FLAC inside an `.m4a` container, so downloads ask SpotiFLAC to
 transcode to FLAC; the library and maintenance tools stay FLAC-only.  Every

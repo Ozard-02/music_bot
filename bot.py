@@ -101,6 +101,14 @@ def _user_cfg(qm: QueueManager, cfg: dict, user: dict) -> dict:
     return user_cfg(cfg, row["folder"])
 
 
+def _commands_cfg(qm: QueueManager, cfg: dict, user: dict) -> dict:
+    """Folder for file commands: optional configured library, else user folder."""
+    folder = str(cfg.get("commands_folder") or "").strip()
+    if folder:
+        return user_cfg(cfg, folder)
+    return _user_cfg(qm, cfg, user)
+
+
 # Per-file lines in a command summary; beyond this only a count is shown
 # (keeps the message under Telegram's 4096-character limit).
 _MAX_LISTED_FILES = 15
@@ -525,7 +533,7 @@ class Bot:
         if not first_is_url:
             # name-only → create empty playlist (no Spotify lookup)
             name = raw  # preserve spaces: "My Playlist" not just parts[0]
-            ucfg = _user_cfg(self._qm, self._cfg, user)
+            ucfg = _commands_cfg(self._qm, self._cfg, user)
             root = Path(ucfg["output_dir"])
             result = await asyncio.to_thread(create_empty, root, name)
             if result.get("error") == "exists":
@@ -555,7 +563,7 @@ class Bot:
         url = parts[0]
         name = " ".join(parts[1:]) if len(parts) > 1 else None
 
-        ucfg = _user_cfg(self._qm, self._cfg, user)
+        ucfg = _commands_cfg(self._qm, self._cfg, user)
         result, message_id = await self._run_command_job(chat_id, {
             "type": "m3u8", "url": url, "name": name, "cfg": ucfg,
             "header": "📋 <b>Building playlist\u2026</b>",
@@ -579,7 +587,7 @@ class Bot:
             await self._client.edit_message(chat_id, message_id, "\n".join(lines))
 
     async def _fixmetadata(self, chat_id: int, user: dict, args: str) -> None:
-        ucfg = _user_cfg(self._qm, self._cfg, user)
+        ucfg = _commands_cfg(self._qm, self._cfg, user)
         root = Path(ucfg["output_dir"])
         # fix_metadata re-tags AND moves files: never outside this library.
         folder, lyrics = await self._command_folder(chat_id, root, args, "--lyrics")
@@ -626,7 +634,7 @@ class Bot:
 
     async def _synclyrics(self, chat_id: int, user: dict, args: str) -> None:
         """Fetch/refresh lyrics only — never re-tags or moves files."""
-        ucfg = _user_cfg(self._qm, self._cfg, user)
+        ucfg = _commands_cfg(self._qm, self._cfg, user)
         root = Path(ucfg["output_dir"])
         folder, force = await self._command_folder(chat_id, root, args, "--force")
         if folder is None:
@@ -674,7 +682,7 @@ class Bot:
         next scan — hence the trash-bin workflow.
         """
         name = args.strip() or "Trash"
-        ucfg = _user_cfg(self._qm, self._cfg, user)
+        ucfg = _commands_cfg(self._qm, self._cfg, user)
         root = Path(ucfg["output_dir"])
         result = await asyncio.to_thread(empty_playlist, root, name)
         if result.get("error") == "not_found":
