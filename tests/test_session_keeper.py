@@ -112,8 +112,8 @@ def test_backoff_remaining_parses_remote_output(monkeypatch):
     # not ["ssh", nas, "sh", "-c", ...].
     assert calls[0][:2] == ["ssh", "truenas"]
     assert len(calls[0]) == 3
-    assert "for f in " in calls[0][2]
-    assert calls[0][2].endswith("done")
+    assert calls[0][2].startswith("find ")
+    assert calls[0][2].endswith("-exec echo \\;")
 
 
 def test_clear_backoff_uses_single_remote_command(monkeypatch):
@@ -136,7 +136,8 @@ def test_clear_backoff_uses_single_remote_command(monkeypatch):
     keeper._clear_backoff("truenas")
 
     assert len(calls[0]) == 3
-    assert calls[0][2].startswith("rm -f ")
+    assert calls[0][2].startswith("find ")
+    assert calls[0][2].endswith("-delete")
     assert ".zarz-v2-*.auth-backoff.json" in calls[0][2]
 
 

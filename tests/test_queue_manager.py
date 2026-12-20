@@ -105,6 +105,25 @@ class TestQueueManager:
         assert row["retry_at"] is not None
         assert row["started_at"] is None
 
+    def test_release_deferred_wakes_only_verification_deferrals(self, queue_manager: QueueManager):
+        qm = queue_manager
+        qm.enqueue_unique("link", "deferred")
+        deferred = qm.dequeue()
+        qm.defer(deferred["id"], 3600)
+        qm.enqueue_unique("link", "backoff")
+        backed_off = qm.dequeue()
+        qm.requeue(backed_off["id"], 3600)
+
+        assert qm.release_deferred() == 1
+
+        row = qm.get_item(deferred["id"])
+        assert row["retry_at"] is None
+        assert row["status"] == "queued"
+        other = qm.get_item(backed_off["id"])
+        assert other["retry_at"] is not None
+        assert qm.dequeue()["query"] == "deferred"
+        assert qm.release_deferred() == 0
+
     def test_requeue_multiple_times(self, queue_manager: QueueManager):
         qm = queue_manager
         qm.enqueue_unique("link", "url")

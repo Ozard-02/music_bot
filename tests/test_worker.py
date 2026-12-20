@@ -592,6 +592,29 @@ class TestSessionKeeper:
             "tidal-web,deezer",
         )
 
+    @pytest.mark.asyncio
+    async def test_successful_refresh_releases_deferred_items(self, worker, monkeypatch):
+        class FakeProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{"results": []}', b""
+
+        async def fake_exec(*args, **kwargs):
+            return FakeProc()
+
+        calls = []
+        monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+        monkeypatch.setattr(
+            worker._queue,
+            "release_deferred",
+            lambda: calls.append(1) or 2,
+        )
+
+        await worker._refresh_sessions()
+
+        assert calls == [1]
+
     def test_maps_full_lossless_alias(self, worker):
         worker._cfg = {
             **worker._cfg,

@@ -41,7 +41,8 @@ CAP_TOLERANCE_S = 60
 # before the session's 24h cap (observed after ~3.5h on 2026-12-20).  Re-seed
 # proactively so the bot never reaches that state.
 PROACTIVE_SEED_S = 3 * 3600
-BACKOFF_GLOB = "/mnt/TB2/VM/spotiflac/signed_sessions/.zarz-v2-*.auth-backoff.json"
+BACKOFF_DIR = "/mnt/TB2/VM/spotiflac/signed_sessions"
+BACKOFF_NAME = ".zarz-v2-*.auth-backoff.json"
 
 
 def _stamp() -> str:
@@ -112,9 +113,11 @@ def _nas_backoff_remaining(nas: str) -> float:
     """Seconds left on the gateway's authentication pause, or 0."""
     # Pass one shell command string: OpenSSH joins argv with spaces, so
     # ["ssh", nas, "sh", "-c", script] would run `sh -c for` and silently fail.
+    # `find` avoids remote-shell globs (truenas uses zsh, which errors when a
+    # glob matches nothing).
     command = (
-        f"for f in {BACKOFF_GLOB}; do "
-        '[ -f "$f" ] && cat "$f" && echo; done'
+        f"find {BACKOFF_DIR} -maxdepth 1 -type f -name '{BACKOFF_NAME}' "
+        "-exec cat {} \\; -exec echo \\;"
     )
     result = subprocess.run(
         ["ssh", nas, command],
@@ -138,7 +141,11 @@ def _nas_backoff_remaining(nas: str) -> float:
 
 def _clear_backoff(nas: str) -> None:
     result = subprocess.run(
-        ["ssh", nas, f"rm -f {BACKOFF_GLOB}"],
+        [
+            "ssh",
+            nas,
+            f"find {BACKOFF_DIR} -maxdepth 1 -type f -name '{BACKOFF_NAME}' -delete",
+        ],
         capture_output=True,
         text=True,
         timeout=30,

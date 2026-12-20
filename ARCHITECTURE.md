@@ -110,13 +110,14 @@ bot log is `~/.spotiflac/spoty_loop.log`.
 
 The bot never launches a browser.  The first session, and each renewal after
 the 24h cap, is created by `scripts/seed_sessions.py` on a browser machine.
-`scripts/session_keeper.py` runs there hourly (systemd user timer), reads
+`scripts/session_keeper.py` runs there every 15 minutes (systemd user timer), reads
 the NAS `session_status.json`, re-seeds when a session is expired, near
 expiry, capped, paused by the gateway, or every 3h, and copies the new JSON
 files atomically into the NAS volume.  When the gateway pauses downloads for
 verification, the worker defers the queue item until the pause ends (without
-consuming a track retry); it does not keep hammering the gateway or mark the
-track permanently failed.
+consuming a track retry); when a later session refresh succeeds, deferred
+verification items are released immediately and the worker wake event is set.
+Ordinary failure backoffs are left untouched.
 
 ## IPC protocol
 

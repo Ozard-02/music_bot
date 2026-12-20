@@ -647,3 +647,15 @@ file was never actually cleared.
       deployed to cachyos; stale NAS backoff file cleared.
 
 
+
+## Phase 31 — recovery latency hardening (2026-12-20)
+
+- [x] Keeper backoff read/clear uses remote `find` instead of shell globs
+      (works under TrueNAS zsh when no backoff file exists).
+- [x] Keeper systemd timer checks every 15 minutes (was hourly); docs updated.
+- [x] Queue `defer()` marks rows `deferred=1`; `QueueManager.release_deferred()`
+      clears only gateway-verification deferrals.  Worker session refresh
+      releases them and wakes the worker, without touching failure backoffs.
+- [x] Tests: queue release semantics + worker refresh hook; full suite green.
+- [ ] Release v1.2.13 (compose tag + docs) and deploy to TrueNAS; update
+      cachyos keeper script/timer.

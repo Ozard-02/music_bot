@@ -633,6 +633,13 @@ class Worker:
             if self._session_warned:
                 self._logger.info("Signed sessions are healthy again")
             self._session_warned = False
+            released = await asyncio.to_thread(self._queue.release_deferred)
+            if released:
+                self._logger.info(
+                    "Released %d item(s) deferred for session verification",
+                    released,
+                )
+                self._wake_event.set()
             return
 
         detail = (err or out or b"").decode("utf-8", errors="replace").strip()

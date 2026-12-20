@@ -18,7 +18,7 @@ docker compose logs -f music-bot
   `~/.spotiflac/signed_sessions/`; the bot refreshes them every 30 minutes.
   The gateway caps a session at **~24h**, so a browser machine must create a
   new one before the cap. `scripts/session_keeper.py` does that automatically
-  hourly (see below). The bot itself never runs a browser.
+  every 15 minutes (see below). The bot itself never runs a browser.
 - One container: `music-bot` runs the Telegram bot and, with `RUN_API=1`
   (set by compose), the HTTP API on port `8099` in a daemon thread. The
   standalone `python api.py` service remains supported.
@@ -36,7 +36,7 @@ docker compose logs -f music-bot
 docker-compose -f docker-compose.truenas.yml up -d
 ```
 
-- Uses a **pinned** ghcr tag (default `:1.2.12`; override with
+- Uses a **pinned** ghcr tag (default `:1.2.13`; override with
   `SPOTY_LOOP_TAG`), not `latest`.
 - Volumes point at `/mnt/<pool>/navidrome/Music` (shared with Navidrome) and
   `/mnt/<pool>/VM/spotiflac` (SpotiFLAC config/credentials/extensions/sessions).
@@ -60,7 +60,7 @@ docker-compose -f docker-compose.truenas.yml up -d
 ### Automatic session renewal (browser-host timer)
 
 The bot has no browser, so a machine with Chromium must mint the new session.
-`scripts/session_keeper.py` checks the NAS status hourly and re-seeds when a
+`scripts/session_keeper.py` checks the NAS status every 15 minutes and re-seeds when a
 required session (`qobuz-web`, `deezer`, `tidal-web`, `amazon`)
 is expired, within 1h of expiry, at the gateway's 24h cap, or proactively every
 3h.  The service timeout is 900s because the keeper may run four Turnstile
@@ -70,7 +70,10 @@ fresh browser verification for downloads hours before the cap (observed after
 `.auth-backoff` pause.  The keeper also clears that pause after copying a new
 session.  It writes the new session in a temporary directory, swaps it in
 atomically, then copies it to the NAS atomically; a failed challenge leaves the
-old session working.
+old session working.  The timer checks every 15 minutes; failed remote backoff
+commands use `find` so the zsh shell on TrueNAS does not raise glob errors.
+When the worker's 30-minute refresh confirms healthy sessions, queued items
+deferred for gateway verification are released immediately.
 
 On the workstation (repo checkout, `.venv`, `chrome-taste`/Chromium on PATH):
 
@@ -155,15 +158,15 @@ survive container updates and contain no session secrets.
 GitHub Actions on `main`:
 - `pytest` (host or container) on push
 - build + push an immutable `:sha-<commit>` tag on every merge to `main`
-- build + push semver tags (`1.2.12`, `1.2`) and move `latest` only when a
+- build + push semver tags (`1.2.13`, `1.2`) and move `latest` only when a
   `v*.*.*` Git tag is pushed
 
 Release:
 
 ```bash
-git tag v1.2.12
-git push origin v1.2.12
-# docker-compose.truenas.yml already defaults to :1.2.12
+git tag v1.2.13
+git push origin v1.2.13
+# docker-compose.truenas.yml already defaults to :1.2.13
 ```
 
 The parent is stdlib-only, so the CI test job does not need the full SpotiFLAC
@@ -199,7 +202,7 @@ python3 -m venv ~/spoty-keeper/venv
 ```
 
 The systemd user units are installed under `~/.config/systemd/user/` with
-`CHROME_PATH` pointing at Playwright's Chromium; the timer runs hourly and
+`CHROME_PATH` pointing at Playwright's Chromium; the timer runs every 15 minutes and
 `Persistent=true` catches a missed run after a reboot.  `loginctl
 enable-linger espo` keeps it active without a login.  The keeper reads the NAS
 `session_status.json`; it only starts a browser when a session is expired,

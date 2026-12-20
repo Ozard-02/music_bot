@@ -110,6 +110,12 @@ class QueueManager:
                 )
             except sqlite3.OperationalError:
                 pass
+            try:
+                conn.execute(
+                    "ALTER TABLE queue ADD COLUMN deferred INTEGER DEFAULT 0"
+                )
+            except sqlite3.OperationalError:
+                pass
 
     @property
     def path(self) -> str:
@@ -202,7 +208,7 @@ class QueueManager:
                     return None
                 now = datetime.now(timezone.utc).isoformat()
                 conn.execute(
-                    "UPDATE queue SET status='running', started_at=? WHERE id=?",
+                    "UPDATE queue SET status='running', started_at=?, deferred=0 WHERE id=?",
                     (now, row["id"]),
                 )
             item = dict(row)
@@ -226,12 +232,14 @@ class QueueManager:
                     retry_at = datetime.now(timezone.utc).timestamp() + delay
                     retry_at_iso = datetime.fromtimestamp(retry_at, tz=timezone.utc).isoformat()
                     conn.execute(
-                        "UPDATE queue SET status='queued', retries=retries+1, retry_at=?, progress=NULL WHERE id=?",
+                        "UPDATE queue SET status='queued', retries=retries+1, retry_at=?, "
+                        "deferred=0, progress=NULL WHERE id=?",
                         (retry_at_iso, item_id),
                     )
                 else:
                     conn.execute(
-                        "UPDATE queue SET status='queued', retries=retries+1, retry_at=NULL, progress=NULL WHERE id=?",
+                        "UPDATE queue SET status='queued', retries=retries+1, retry_at=NULL, "
+                        "deferred=0, progress=NULL WHERE id=?",
                         (item_id,),
                     )
 
@@ -250,9 +258,24 @@ class QueueManager:
                 )
                 conn.execute(
                     "UPDATE queue SET status='queued', retry_at=?, error=NULL, "
-                    "progress=NULL, started_at=NULL, completed_at=NULL WHERE id=?",
+                    "deferred=1, progress=NULL, started_at=NULL, completed_at=NULL WHERE id=?",
                     (retry_at.isoformat(), item_id),
                 )
+
+    def release_deferred(self) -> int:
+        """Wake items paused for gateway verification once sessions are healthy.
+
+        Only rows deferred by `defer()` (not ordinary failure backoffs) are
+        released. Returns the number of released rows.
+        """
+        with self._lock:
+            conn = self._connect()
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE queue SET retry_at=NULL, deferred=0 "
+                    "WHERE status='queued' AND deferred=1"
+                )
+                return cursor.rowcount
 
     def get_next_retry_at(self, user_id: int | None = None) -> datetime | None:
         """Return the earliest retry_at of queued items, or None."""
@@ -282,14 +305,14 @@ class QueueManager:
                 if user_id is None:
                     cursor = conn.execute(
                         "UPDATE queue SET status='queued', retries=0, retry_at=NULL, "
-                        "error=NULL, progress=NULL, started_at=NULL, completed_at=NULL "
+                        "deferred=0, error=NULL, progress=NULL, started_at=NULL, completed_at=NULL "
                         "WHERE id=? AND status != 'running'",
                         (item_id,),
                     )
                 else:
                     cursor = conn.execute(
                         "UPDATE queue SET status='queued', retries=0, retry_at=NULL, "
-                        "error=NULL, progress=NULL, started_at=NULL, completed_at=NULL "
+                        "deferred=0, error=NULL, progress=NULL, started_at=NULL, completed_at=NULL "
                         "WHERE id=? AND status != 'running' AND user IS ?",
                         (item_id, user_id),
                     )
