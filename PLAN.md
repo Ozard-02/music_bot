@@ -689,4 +689,6 @@ Deezer/Laila downloads; user prefers Deezer values.
       `config.py`; `downloader._client_kwargs()` and `scripts/fix_metadata.py`
       use it for downloads and `/fixmetadata`.
 - [x] Docs/comments updated; tests expect Deezer-first; full suite green.
-- [ ] Release/deploy v1.2.15 and verify `/api/health` + startup.
+- [x] Released and deployed v1.2.15 (`c0dca58`); TrueNAS `musicbot` RUNNING on
+      `ghcr.io/ozard-02/music_loop:1.2.15`, `/api/health` ok, build `c0dca58`,
+      all four sessions active; full suite 568 passed.
