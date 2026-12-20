@@ -713,4 +713,6 @@ Implemented the six follow-up improvements after the artist-folder cleanup:
       `download_job.py` command type.
 - [x] Tests: album hydration, canonical fixmetadata move/dedupe/cover, folder
       reuse, audit detection, bot audit; full suite 579 passed.
-- [ ] Release/deploy v1.2.16 and verify `/api/health` + startup.
+- [x] Released/deployed v1.2.16 (`a6d77bb`); TrueNAS `musicbot` RUNNING on
+      `ghcr.io/ozard-02/music_loop:1.2.16`, `/api/health` ok, build `a6d77bb`,
+      all four sessions active; full suite 579 passed.
