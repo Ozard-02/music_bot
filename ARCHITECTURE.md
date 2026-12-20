@@ -112,7 +112,7 @@ The bot never launches a browser.  The first session, and each renewal after
 the 24h cap, is created by `scripts/seed_sessions.py` on a browser machine.
 `scripts/session_keeper.py` runs there hourly (systemd user timer), reads
 the NAS `session_status.json`, re-seeds when a session is expired, near
-expiry, capped, paused by the gateway, or every 5h, and copies the new JSON
+expiry, capped, paused by the gateway, or every 3h, and copies the new JSON
 files atomically into the NAS volume.  When the gateway pauses downloads for
 verification, the worker defers the queue item until the pause ends (without
 consuming a track retry); it does not keep hammering the gateway or mark the

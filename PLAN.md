@@ -628,3 +628,22 @@ would require non-FLAC support across naming/tagging/reconcile for little gain.
       `/api/health` ok with build `e1e80c8`, clean startup, and
       `session_status.json` shows all four sessions active.
 
+## Phase 30 — keeper auth-backoff handling (2026-12-20)
+
+At 09:56Z the gateway returned `VERIFY_REQUIRED` ~3.5h after the last
+proactive seed, clearing the three older sessions and leaving #455 paused.
+The hourly keeper re-seeded at 09:17Z and sessions were active again by
+09:36Z, but downloads stayed paused because the gateway `.auth-backoff`
+file was never actually cleared.
+
+- [x] Root cause: `_nas_backoff_remaining` and `_clear_backoff` passed
+      `["ssh", nas, "sh", "-c", script]`; OpenSSH joins argv with spaces, so
+      the remote ran `sh -c for` / `sh -c rm` and silently did nothing.
+      Both now send one properly formed remote command string.
+- [x] `_clear_backoff` logs remote failures instead of silently ignoring them.
+- [x] Proactive seed interval reduced 5h → 3h (gateway demanded verification
+      after ~3.5h on 2026-12-20); docs updated.
+- [x] Tests for remote backoff parsing and clear command; updated keeper
+      deployed to cachyos; stale NAS backoff file cleared.
+
+

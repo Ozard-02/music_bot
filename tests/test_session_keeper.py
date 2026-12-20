@@ -87,6 +87,59 @@ def test_copy_writes_group_readable_session_files(tmp_path, monkeypatch):
     assert command.endswith(".json.tmp /mnt/TB2/VM/spotiflac/signed_sessions/zarz-v2-57befc3493a9748e.json")
 
 
+def test_backoff_remaining_parses_remote_output(monkeypatch):
+    import scripts.session_keeper as keeper
+
+    future = datetime.now(timezone.utc).timestamp() + 600
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+
+        class Result:
+            returncode = 0
+            stdout = '{"failures": 2, "not_before": ' + str(future) + "}\n"
+            stderr = ""
+
+        return Result()
+
+    monkeypatch.setattr(keeper.subprocess, "run", fake_run)
+
+    remaining = keeper._nas_backoff_remaining("truenas")
+
+    assert 550 <= remaining <= 601
+    # OpenSSH joins argv with spaces: the remote loop must be one argument,
+    # not ["ssh", nas, "sh", "-c", ...].
+    assert calls[0][:2] == ["ssh", "truenas"]
+    assert len(calls[0]) == 3
+    assert "for f in " in calls[0][2]
+    assert calls[0][2].endswith("done")
+
+
+def test_clear_backoff_uses_single_remote_command(monkeypatch):
+    import scripts.session_keeper as keeper
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return Result()
+
+    monkeypatch.setattr(keeper.subprocess, "run", fake_run)
+
+    keeper._clear_backoff("truenas")
+
+    assert len(calls[0]) == 3
+    assert calls[0][2].startswith("rm -f ")
+    assert ".zarz-v2-*.auth-backoff.json" in calls[0][2]
+
+
 def test_failure_state_and_recovery(tmp_path, monkeypatch):
     import scripts.session_keeper as keeper
 

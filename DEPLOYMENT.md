@@ -63,7 +63,7 @@ The bot has no browser, so a machine with Chromium must mint the new session.
 `scripts/session_keeper.py` checks the NAS status hourly and re-seeds when a
 required session (`qobuz-web`, `deezer`, `tidal-web`, `amazon`)
 is expired, within 1h of expiry, at the gateway's 24h cap, or proactively every
-5h.  The service timeout is 900s because the keeper may run four Turnstile
+3h.  The service timeout is 900s because the keeper may run four Turnstile
 challenges in one pass.  The proactive seed matters: the gateway can demand a
 fresh browser verification for downloads hours before the cap (observed after
 ~8h), and a failed verification clears the session and writes an

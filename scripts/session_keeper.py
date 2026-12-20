@@ -6,9 +6,9 @@ Playwright Chromium), not in the bot container.  The bot only refreshes; it
 cannot create a session without a browser.  This keeper checks the bot's persisted `session_status.json` and
 re-seeds when a required session is expired, near expiry, at the gateway's cap
 (`refresh_after == expires_at`), when the gateway has paused verification, or
-proactively every 5h.  The gateway can demand a fresh browser verification for
-downloads hours before the 24h cap; the proactive seed keeps the bot ahead of
-it.  The new files are swapped in atomically, copied to the NAS with the same
+proactively every 3h.  The gateway can demand a fresh browser verification for
+downloads as little as ~3.5h after a seed, well before the 24h cap; the
+proactive seed keeps the bot ahead of it.  The new files are swapped in atomically, copied to the NAS with the same
 atomic write, and the gateway's auth-backoff file is cleared.
 
 Install the systemd user timer from `scripts/systemd/` (see DEPLOYMENT.md).
@@ -38,9 +38,9 @@ REQUIRED = ("qobuz-web", "deezer", "tidal-web", "amazon")
 NEAR_EXPIRY_S = 3600
 CAP_TOLERANCE_S = 60
 # The gateway can demand a fresh browser verification for downloads long
-# before the session's 24h cap (observed after ~8h).  Re-seed proactively so
-# the bot never reaches that state.
-PROACTIVE_SEED_S = 5 * 3600
+# before the session's 24h cap (observed after ~3.5h on 2026-12-20).  Re-seed
+# proactively so the bot never reaches that state.
+PROACTIVE_SEED_S = 3 * 3600
 BACKOFF_GLOB = "/mnt/TB2/VM/spotiflac/signed_sessions/.zarz-v2-*.auth-backoff.json"
 
 
@@ -110,12 +110,14 @@ def _last_seed_time() -> datetime | None:
 
 def _nas_backoff_remaining(nas: str) -> float:
     """Seconds left on the gateway's authentication pause, or 0."""
-    script = (
+    # Pass one shell command string: OpenSSH joins argv with spaces, so
+    # ["ssh", nas, "sh", "-c", script] would run `sh -c for` and silently fail.
+    command = (
         f"for f in {BACKOFF_GLOB}; do "
         '[ -f "$f" ] && cat "$f" && echo; done'
     )
     result = subprocess.run(
-        ["ssh", nas, "sh", "-c", script],
+        ["ssh", nas, command],
         capture_output=True,
         text=True,
         timeout=30,
@@ -135,13 +137,15 @@ def _nas_backoff_remaining(nas: str) -> float:
 
 
 def _clear_backoff(nas: str) -> None:
-    subprocess.run(
-        ["ssh", nas, "sh", "-c", f"rm -f {BACKOFF_GLOB}"],
+    result = subprocess.run(
+        ["ssh", nas, f"rm -f {BACKOFF_GLOB}"],
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
+    if result.returncode != 0:
+        log(f"could not clear gateway auth backoff: {result.stderr.strip()[:300]}")
 
 
 def _read_state() -> dict:
