@@ -676,4 +676,6 @@ library.
       `/synclyrics`, `/rmplaylist`.  Downloads/search queueing unchanged.
 - [x] Escape checks stay relative to the selected library; full suite green.
 - [x] Added `"commandsFolder": "esplor02_Music"` to NAS and local config.json.
-- [ ] Release/deploy v1.2.14 and verify `/api/health` + startup.
+- [x] Released and deployed v1.2.14 (`b457558`); TrueNAS `musicbot` RUNNING on
+      `ghcr.io/ozard-02/music_loop:1.2.14`, `/api/health` ok, build `b457558`,
+      all four sessions active; full suite 568 passed.
