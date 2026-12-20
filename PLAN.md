@@ -657,5 +657,7 @@ file was never actually cleared.
       clears only gateway-verification deferrals.  Worker session refresh
       releases them and wakes the worker, without touching failure backoffs.
 - [x] Tests: queue release semantics + worker refresh hook; full suite green.
-- [ ] Release v1.2.13 (compose tag + docs) and deploy to TrueNAS; update
-      cachyos keeper script/timer.
+- [x] Cachyos keeper script + timer updated (daemon-reload done, 15m cadence).
+- [x] Released and deployed v1.2.13 (`157d6ed`); TrueNAS `musicbot` RUNNING on
+      `ghcr.io/ozard-02/music_loop:1.2.13`, `/api/health` ok with build
+      `157d6ed`, all four sessions active after restart; full suite 558 passed.
