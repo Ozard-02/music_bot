@@ -79,6 +79,10 @@ def file_log_path(logger: logging.Logger) -> str | None:
 
 # Download engine
 DEFAULT_SERVICES = ["qobuz", "deezer", "tidal", "amazon"]
+# Tag enrichment priority: first provider with a value wins each blank field.
+# Deezer first keeps Laila/Deezer metadata consistent (Apple was overriding
+# genre/label/credits); Apple and SoundCloud only fill gaps.
+ENRICH_PROVIDERS = ["deezer", "apple", "soundcloud"]
 MAX_CONCURRENT = 2
 PER_TRACK_TIMEOUT = 180  # whole-track budget across every provider + retry
 # Per-request network timeout inside each provider.  SpotiFLAC reuses

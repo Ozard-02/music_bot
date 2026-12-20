@@ -88,7 +88,9 @@ through installed JavaScript extensions (`qobuz-web`, `deezer`, `tidal-web`,
 authenticate against the Zarz v2 gateway with a signed session stored in
 `~/.spotiflac/signed_sessions/`.
 
-`downloader._client_kwargs()` passes `transcode_to="flac"`: Tidal may return
+Tag enrichment order is `deezer → apple → soundcloud` (`config.ENRICH_PROVIDERS`,
+shared by downloads and `/fixmetadata`): each field is filled by the first
+provider that answers.  `downloader._client_kwargs()` passes `transcode_to="flac"`: Tidal may return
 lossless FLAC inside an `.m4a` container, while naming, tagging, cover/lyrics
 and reconcile in this repo are `.flac`-only.  Every configured extension is
 required by `session_refresh.py`; the keeper tracks and renews all four.

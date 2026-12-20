@@ -122,7 +122,9 @@ Telegram warning. Sessions are per installation/extension version, so an
 extension update may require a fresh seed.
 
 Provider order, quality, and download options go in `~/.spotiflac/config.json`.
-Setting `"commandsFolder": "esplor02_Music"` makes the Telegram file commands
+Metadata enrichment is Deezer-first (`deezer → apple → soundcloud`), so
+Deezer fields (genre, label, credits, UPC, HD cover) win and Apple/SoundCloud
+only fill gaps.  Setting `"commandsFolder": "esplor02_Music"` makes the Telegram file commands
 (`/mkplaylist`, `/fixmetadata`, `/synclyrics`, `/rmplaylist`) operate on that
 library folder; downloads still go to the Telegram user's own folder.
 The default chain is `qobuz, deezer, tidal, amazon`.  Tidal can return

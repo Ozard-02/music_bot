@@ -140,7 +140,7 @@ class TestFixAlbumFolder:
         _, kwargs = mock_embed.call_args
         opts = kwargs["opts"]
         assert opts.enrich is True
-        assert opts.enrich_providers == ["apple", "deezer", "soundcloud"]
+        assert opts.enrich_providers == ["deezer", "apple", "soundcloud"]
         assert opts.embed_lyrics is False  # default: no lyrics fetch (slow)
         # no file moved
         assert sorted(p.name for p in folder.iterdir()) == [

@@ -15,7 +15,13 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from config import MAX_CONCURRENT, PER_TRACK_TIMEOUT, PER_TRACK_RETRIES, SPOTIFY_BLOCKED_ERROR
+from config import (
+    ENRICH_PROVIDERS,
+    MAX_CONCURRENT,
+    PER_TRACK_TIMEOUT,
+    PER_TRACK_RETRIES,
+    SPOTIFY_BLOCKED_ERROR,
+)
 
 # Import the patch before anything that imports SpotiFLAC: it skips the GitHub
 # version check and installs the console/MusicBrainz patches at import time.
@@ -82,7 +88,7 @@ def _client_kwargs(cfg: dict) -> dict:
         "first_artist_only": cfg["first_artist_only"],
         "embed_lyrics": cfg["embed_lyrics"],
         "lyrics_providers": cfg.get("lyrics_providers") or None,
-        "enrich_providers": ["apple", "deezer", "soundcloud"],
+        "enrich_providers": list(ENRICH_PROVIDERS),
         "track_max_retries": PER_TRACK_RETRIES,
         "timeout_s": PER_TRACK_TIMEOUT,
         "max_concurrent_downloads": MAX_CONCURRENT,

@@ -679,3 +679,14 @@ library.
 - [x] Released and deployed v1.2.14 (`b457558`); TrueNAS `musicbot` RUNNING on
       `ghcr.io/ozard-02/music_loop:1.2.14`, `/api/health` ok, build `b457558`,
       all four sessions active; full suite 568 passed.
+
+## Phase 33 — Deezer-first tag enrichment (2026-12-20)
+
+Apple-first enrichment (`apple, deezer, soundcloud`) was overriding metadata on
+Deezer/Laila downloads; user prefers Deezer values.
+
+- [x] Shared `ENRICH_PROVIDERS = ["deezer", "apple", "soundcloud"]` in
+      `config.py`; `downloader._client_kwargs()` and `scripts/fix_metadata.py`
+      use it for downloads and `/fixmetadata`.
+- [x] Docs/comments updated; tests expect Deezer-first; full suite green.
+- [ ] Release/deploy v1.2.15 and verify `/api/health` + startup.

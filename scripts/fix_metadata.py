@@ -4,7 +4,7 @@
 Fixes the "one album name split into multiple Navidrome albums" problem:
 re-embedding through SpotiFLAC deletes the old tags, strips every
 MUSICBRAINZ_* ID (which came from Qobuz enrichment and were often bogus)
-and writes clean metadata with Apple-first enrichment.
+and writes clean metadata with Deezer-first enrichment.
 
 Album-level fields always come from the album, never from a single track:
 a Spotify URL is hydrated through the album endpoint, a fresh Deezer file is
@@ -31,7 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mutagen.flac import FLAC
 
-from config import SCRIPT_MAX_CONCURRENT as MAX_CONCURRENT, silence_spotiflac_loggers
+from config import (
+    ENRICH_PROVIDERS,
+    SCRIPT_MAX_CONCURRENT as MAX_CONCURRENT,
+    silence_spotiflac_loggers,
+)
 from deezer_meta import (
     fetch_album_id_for_isrc,
     fetch_album_tracks,
@@ -52,8 +56,6 @@ from track_utils import sanitize
 
 log = logging.getLogger("fix_metadata")
 
-# Provider order = priority. Apple first, then Deezer, then SoundCloud.
-ENRICH_PROVIDERS = ["apple", "deezer", "soundcloud"]
 
 # Aggregate result lists are only used for CLI/human output; counts stay
 # exact. Cap them so a whole-library rescan cannot build an unbounded payload.
@@ -551,7 +553,7 @@ async def fix_library(
 
 async def _main() -> None:
     parser = argparse.ArgumentParser(
-        description="Re-tag FLAC metadata via SpotiFLAC (Apple-first enrichment)."
+        description="Re-tag FLAC metadata via SpotiFLAC (Deezer-first enrichment)."
     )
     parser.add_argument("folder", help="Album folder or library root to process")
     parser.add_argument(

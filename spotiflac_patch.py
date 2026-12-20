@@ -109,7 +109,7 @@ def _patch_musicbrainz() -> None:
     The IDs are often inconsistent between tracks of the same album, which
     makes Navidrome split a release.  ``/fixmetadata`` already strips them, so
     fresh downloads should not re-introduce them.  Enrichment providers
-    (apple/deezer/soundcloud) still supply genre/label/bpm/UPC.
+    (deezer/apple/soundcloud) still supply genre/label/bpm/UPC.
     """
     try:
         from SpotiFLAC.core import musicbrainz as mb

@@ -374,7 +374,7 @@ class TestRunUrl:
         client.download_track.assert_awaited_once_with(self.TRACK_URL)
         mock_cls.assert_called_once()
         assert mock_cls.call_args.kwargs["enrich_providers"] == [
-            "apple", "deezer", "soundcloud",
+            "deezer", "apple", "soundcloud",
         ]
 
     @pytest.mark.asyncio
