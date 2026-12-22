@@ -259,6 +259,41 @@ def _needs_reseed(status: dict) -> tuple[bool, list[str]]:
     return bool(names), reasons
 
 
+def _failed_at_risk(status: dict, failed: list[str]) -> list[str]:
+    """Failed providers whose *existing* session is missing/expired/near expiry.
+
+    A partial proactive seed can fail Turnstile for a provider that still has
+    hours left on its current session.  That is a benign retry, not a keeper
+    failure worth alerting on; only a provider that is actually at risk (no
+    active session, 24h cap, or <=1h left) counts as a consecutive failure.
+    """
+    if not failed:
+        return []
+    now = datetime.now(timezone.utc)
+    results = {
+        str(item.get("name")): item
+        for item in (status.get("results") or [])
+        if isinstance(item, dict)
+    }
+    at_risk: list[str] = []
+    for name in failed:
+        item = results.get(name)
+        if not item or item.get("state") != "active" or item.get("capped"):
+            at_risk.append(name)
+            continue
+        expires = _parse(item.get("expires_at"))
+        refresh = _parse(item.get("refresh_after"))
+        if expires is None:
+            at_risk.append(name)
+        elif refresh is not None and refresh >= expires - timedelta(
+            seconds=CAP_TOLERANCE_S
+        ):
+            at_risk.append(name)
+        elif (expires - now).total_seconds() <= NEAR_EXPIRY_S:
+            at_risk.append(name)
+    return sorted(at_risk)
+
+
 def _active_files(names: set[str] | None = None) -> list[Path]:
     from SpotiFLAC.core.signed_session_status import list_signed_sessions
 
@@ -417,6 +452,15 @@ def main() -> int:
     log(f"NAS check {checked}: {'re-seed needed' if need else 'healthy'}"
         + (f" ({'; '.join(reasons)})" if reasons else ""))
     if not need and not args.force:
+        state = _read_state()
+        try:
+            failures = int(state.get("consecutive_failures") or 0)
+        except (TypeError, ValueError):
+            failures = 0
+        if failures:
+            state = _record_success()
+            _publish_status(args.nas, args.dest, state)
+            log("cleared stale keeper failure state: required sessions are healthy")
         return 0
     if args.status_only:
         return 0
@@ -435,14 +479,20 @@ def main() -> int:
     try:
         seeded = _seed(",".join(to_seed))
     except Exception as exc:  # noqa: BLE001 - systemd logs the failure
-        state = _record_failure(to_seed, f"{type(exc).__name__}: {exc}")
+        error = f"{type(exc).__name__}: {exc}"
+        at_risk = _failed_at_risk(status, to_seed)
+        if at_risk:
+            state = _record_failure(at_risk, error)
+        else:
+            state = _record_success()
         _publish_status(args.nas, args.dest, state)
         log(f"ERROR {type(exc).__name__}: {exc}")
         return 1
 
     failed = sorted(set(to_seed) - set(seeded))
-    if failed:
-        state = _record_failure(failed, "seed incomplete")
+    urgent = _failed_at_risk(status, failed)
+    if urgent:
+        state = _record_failure(urgent, "seed incomplete")
     else:
         state = _record_success()
 
@@ -451,7 +501,12 @@ def main() -> int:
         _clear_backoff(args.nas)
     except Exception as exc:  # noqa: BLE001 - systemd logs the failure
         if not failed:
-            state = _record_failure(to_seed, f"copy failed: {exc}")
+            error = f"copy failed: {exc}"
+            at_risk = _failed_at_risk(status, to_seed)
+            if at_risk:
+                state = _record_failure(at_risk, error)
+            else:
+                state = _record_success()
         _publish_status(args.nas, args.dest, state)
         log(f"ERROR {type(exc).__name__}: {exc}")
         return 1
@@ -459,7 +514,13 @@ def main() -> int:
     _publish_status(args.nas, args.dest, state)
     log("cleared the gateway auth backoff (if any)")
     if failed:
-        log("partial seed; failed providers: " + ", ".join(failed))
+        if urgent:
+            log("partial seed; failed providers: " + ", ".join(failed))
+        else:
+            log(
+                "partial seed; failed providers still active (>1h): "
+                + ", ".join(failed)
+            )
     log("done")
     return 0
 

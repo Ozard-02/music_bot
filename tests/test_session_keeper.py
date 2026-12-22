@@ -1,5 +1,6 @@
 """The workstation keeper must recognise the gateway's 24h cap."""
 
+import sys
 from datetime import datetime, timedelta, timezone
 
 from scripts.session_keeper import _needs_reseed
@@ -156,3 +157,118 @@ def test_failure_state_and_recovery(tmp_path, monkeypatch):
     recovered = keeper._record_success()
     assert recovered["consecutive_failures"] == 0
     assert recovered["providers"] == []
+
+
+def test_failed_provider_with_active_session_is_not_at_risk():
+    import scripts.session_keeper as keeper
+
+    status = _status(expires_in=timedelta(hours=3), refresh_in=timedelta(hours=1))
+    assert keeper._failed_at_risk(status, ["amazon"]) == []
+
+
+def test_failed_provider_near_expiry_is_at_risk():
+    import scripts.session_keeper as keeper
+
+    status = _status(expires_in=timedelta(minutes=30), refresh_in=timedelta(hours=-2))
+    assert keeper._failed_at_risk(status, ["amazon"]) == ["amazon"]
+
+
+def test_failed_provider_expired_or_capped_is_at_risk():
+    import scripts.session_keeper as keeper
+
+    expired = _status(
+        expires_in=timedelta(minutes=-5), refresh_in=None, state="expired"
+    )
+    assert keeper._failed_at_risk(expired, ["deezer"]) == ["deezer"]
+    capped = _status(expires_in=timedelta(hours=4), refresh_in=timedelta(hours=4))
+    assert keeper._failed_at_risk(capped, ["deezer"]) == ["deezer"]
+
+
+def test_healthy_run_clears_stale_failure_state(tmp_path, monkeypatch):
+    import scripts.session_keeper as keeper
+
+    monkeypatch.setattr(keeper, "DATA", tmp_path)
+    monkeypatch.setattr(keeper, "STATE", tmp_path / "keeper_state.json")
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        keeper,
+        "_read_nas_status",
+        lambda nas: _status(expires_in=timedelta(hours=4), refresh_in=timedelta(hours=2)),
+    )
+    monkeypatch.setattr(keeper, "_nas_backoff_remaining", lambda nas: 0.0)
+    monkeypatch.setattr(keeper, "_last_seed_time", lambda: now)
+    monkeypatch.setattr(keeper, "log", lambda message: None)
+    published = []
+    monkeypatch.setattr(
+        keeper, "_publish_status", lambda nas, dest, state: published.append(state)
+    )
+    monkeypatch.setattr(sys, "argv", ["session_keeper.py"])
+
+    keeper._record_failure(["deezer"], "seed incomplete")
+    assert keeper.main() == 0
+    assert published[-1]["consecutive_failures"] == 0
+    assert keeper._read_state()["consecutive_failures"] == 0
+
+
+def test_partial_proactive_seed_with_active_session_is_not_failure(
+    tmp_path, monkeypatch
+):
+    import scripts.session_keeper as keeper
+
+    monkeypatch.setattr(keeper, "DATA", tmp_path)
+    monkeypatch.setattr(keeper, "STATE", tmp_path / "keeper_state.json")
+    now = datetime.now(timezone.utc)
+    status = _status(expires_in=timedelta(hours=4), refresh_in=timedelta(hours=2))
+    monkeypatch.setattr(keeper, "_read_nas_status", lambda nas: status)
+    monkeypatch.setattr(keeper, "_nas_backoff_remaining", lambda nas: 0.0)
+    monkeypatch.setattr(keeper, "_last_seed_time", lambda: now - timedelta(hours=4))
+    monkeypatch.setattr(
+        keeper,
+        "_seed",
+        lambda extensions: {"qobuz-web", "deezer", "tidal-web"},
+    )
+    monkeypatch.setattr(keeper, "_copy", lambda nas, dest, names: None)
+    monkeypatch.setattr(keeper, "_clear_backoff", lambda nas: None)
+    monkeypatch.setattr(keeper, "log", lambda message: None)
+    published = []
+    monkeypatch.setattr(
+        keeper, "_publish_status", lambda nas, dest, state: published.append(state)
+    )
+    monkeypatch.setattr(sys, "argv", ["session_keeper.py"])
+
+    assert keeper.main() == 0
+    assert published[-1]["consecutive_failures"] == 0
+    assert published[-1]["providers"] == []
+
+
+def test_partial_seed_of_near_expiry_provider_counts_as_failure(
+    tmp_path, monkeypatch
+):
+    import scripts.session_keeper as keeper
+
+    monkeypatch.setattr(keeper, "DATA", tmp_path)
+    monkeypatch.setattr(keeper, "STATE", tmp_path / "keeper_state.json")
+    now = datetime.now(timezone.utc)
+    status = _status(
+        expires_in=timedelta(minutes=30), refresh_in=timedelta(hours=-2)
+    )
+    monkeypatch.setattr(keeper, "_read_nas_status", lambda nas: status)
+    monkeypatch.setattr(keeper, "_nas_backoff_remaining", lambda nas: 0.0)
+    monkeypatch.setattr(keeper, "_last_seed_time", lambda: now)
+    monkeypatch.setattr(
+        keeper,
+        "_seed",
+        lambda extensions: {"qobuz-web", "deezer", "tidal-web"},
+    )
+    monkeypatch.setattr(keeper, "_copy", lambda nas, dest, names: None)
+    monkeypatch.setattr(keeper, "_clear_backoff", lambda nas: None)
+    monkeypatch.setattr(keeper, "log", lambda message: None)
+    published = []
+    monkeypatch.setattr(
+        keeper, "_publish_status", lambda nas, dest, state: published.append(state)
+    )
+    monkeypatch.setattr(sys, "argv", ["session_keeper.py"])
+
+    assert keeper.main() == 0
+    assert published[-1]["consecutive_failures"] == 1
+    assert published[-1]["providers"] == ["amazon"]

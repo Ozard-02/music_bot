@@ -107,7 +107,8 @@ On Hyprland the seeder forces Chromium through XWayland and installs a runtime
 window rule that moves its `spoty-sessions` class to `special:spoty`; the
 browser does not appear on the normal workspaces. If one provider's Turnstile
 fails, the keeper still copies the providers that succeeded and retries only
-the failed one on the next run.
+the failed one on the next run; a partial seed whose failed provider still has
+a valid session (>1h left) is logged as benign and does not raise an alert.
 
 ### First 5.x migration (one time)
 
@@ -224,10 +225,14 @@ is cachyos; keep the bot image Chromium-free.
 
 ### Notifications
 
-The bot sends final results, real failures, Spotify rate-limit pauses, session
-problems and keeper failures.  Routine requeues and gateway verification pauses
-are deliberately silent.  `send_message` retries transient failures and then
+The bot sends final results, real failures, Spotify rate-limit pauses and
+session problems.  Routine requeues and gateway verification pauses are
+deliberately silent.  `send_message` retries transient failures and then
 stores the message in `~/.spotiflac/notifications.db`; `bot.py` retries the
 outbox every 30s, so a Telegram connection reset or restart does not lose the
 final result.  The cachyos keeper publishes `keeper_status.json` on the same
-volume; after two consecutive failed renewals the bot sends a Telegram alert.
+volume; a failed renewal counts only when the provider's existing session is
+missing, expired, capped, or within 1h of expiry.  The bot sends a Telegram
+alert after two consecutive such failures, but also re-checks
+`session_status.json` and stays silent while every required session is still
+active with more than 1h left.

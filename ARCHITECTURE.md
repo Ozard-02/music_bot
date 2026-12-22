@@ -64,8 +64,11 @@ Telegram delivery is at-least-once: `send_message` retries a transient failure,
 then writes the text to `notifications.db`; `bot._flush_outbox()` retries it in
 the background and across restarts.  Routine requeues and gateway verification
 pauses are silent; the user gets the final result, real failures, Spotify
-rate-limit pauses, session problems, and a keeper alert after two consecutive
-failed renewals.
+rate-limit pauses, and session problems.  The keeper alert fires only after two
+consecutive failed renewals of a required session that is missing, expired, at
+the 24h cap, or within 1h of expiry; partial seeds whose sessions are still
+valid are logged but stay silent.  The bot also re-checks `session_status.json`
+before sending, so a stale `keeper_status.json` cannot raise a false alarm.
 
 ### Subprocesses (SpotiFLAC; spawned per job)
 | Module | Role |
@@ -118,11 +121,14 @@ the 24h cap, is created by `scripts/seed_sessions.py` on a browser machine.
 `scripts/session_keeper.py` runs there every 15 minutes (systemd user timer), reads
 the NAS `session_status.json`, re-seeds when a session is expired, near
 expiry, capped, paused by the gateway, or every 3h, and copies the new JSON
-files atomically into the NAS volume.  When the gateway pauses downloads for
-verification, the worker defers the queue item until the pause ends (without
-consuming a track retry); when a later session refresh succeeds, deferred
-verification items are released immediately and the worker wake event is set.
-Ordinary failure backoffs are left untouched.
+files atomically into the NAS volume.  A failed seed counts toward the keeper's
+consecutive-failure state only when that provider's existing session is missing,
+expired, capped, or within 1h of expiry; healthy partial seeds reset the state,
+and a healthy NAS check clears stale failure state.  When the gateway pauses
+downloads for verification, the worker defers the queue item until the pause
+ends (without consuming a track retry); when a later session refresh succeeds,
+deferred verification items are released immediately and the worker wake event
+is set.  Ordinary failure backoffs are left untouched.
 
 ## IPC protocol
 

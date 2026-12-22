@@ -716,3 +716,22 @@ Implemented the six follow-up improvements after the artist-folder cleanup:
 - [x] Released/deployed v1.2.16 (`a6d77bb`); TrueNAS `musicbot` RUNNING on
       `ghcr.io/ozard-02/music_loop:1.2.16`, `/api/health` ok, build `a6d77bb`,
       all four sessions active; full suite 579 passed.
+
+
+## Phase 35 — risk-gated keeper alerts (2026-12-22)
+
+Intermittent Turnstile failures on different providers during proactive seeds
+(tidal-web at 16:32Z, amazon at 19:48Z) left every required session active for
+hours, yet the keeper counted both as consecutive failures and the bot sent a
+false "Session keeper is failing" alert.
+
+- [x] `scripts/session_keeper.py` counts a failed provider only when its
+      existing NAS session is missing/expired/capped/within 1h; benign partial
+      seeds reset the failure state, and a healthy NAS check clears stale
+      failure counters.
+- [x] `worker.keeper_alert()` cross-checks `session_status.json` and suppresses
+      alerts while every required session is active with >1h left.
+- [x] Tests for benign vs risky partial seeds, stale-state reset, and bot
+      alert suppression; full suite green (589 passed).
+- [ ] Tag/deploy v1.2.17, update cachyos keeper script, verify keeper state
+      resets to 0 and sessions stay active.

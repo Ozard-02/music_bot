@@ -134,13 +134,50 @@ def verification_pause_seconds(error: str | None) -> int | None:
     return best or 3600
 
 
-def keeper_alert(status: dict) -> str | None:
-    """Telegram alert when the browser keeper has failed twice in a row."""
+def _parse_session_time(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _sessions_at_risk(status: dict, now: datetime | None = None) -> bool:
+    """True when a required session is missing, expired, capped or <1h left."""
+    required = [str(item) for item in (status.get("required") or [])]
+    if not required:
+        return True
+    results = {
+        str(item.get("name")): item
+        for item in (status.get("results") or [])
+        if isinstance(item, dict)
+    }
+    if now is None:
+        now = datetime.now(timezone.utc)
+    for name in required:
+        item = results.get(name)
+        if not item or item.get("state") != "active" or item.get("capped"):
+            return True
+        expires = _parse_session_time(item.get("expires_at"))
+        if expires is None:
+            return True
+        refresh = _parse_session_time(item.get("refresh_after"))
+        if refresh is not None and (refresh - expires).total_seconds() >= -60:
+            return True
+        if (expires - now).total_seconds() <= 3600:
+            return True
+    return False
+
+
+def keeper_alert(status: dict, session_status: dict | None = None) -> str | None:
+    """Telegram alert when the keeper has failed twice and a session is at risk."""
     try:
         failures = int(status.get("consecutive_failures") or 0)
     except (TypeError, ValueError):
         return None
     if failures < 2:
+        return None
+    if session_status is not None and not _sessions_at_risk(session_status):
         return None
     providers = [str(item) for item in (status.get("providers") or [])]
     error = str(status.get("last_error") or "")[:300]
@@ -560,7 +597,16 @@ class Worker:
         except (OSError, ValueError):
             self._keeper_warned = False
             return
-        alert = keeper_alert(status)
+        session_status = None
+        try:
+            loaded = json.loads(
+                (data_dir() / "session_status.json").read_text(encoding="utf-8")
+            )
+            if isinstance(loaded, dict):
+                session_status = loaded
+        except (OSError, ValueError):
+            pass
+        alert = keeper_alert(status, session_status)
         if not alert:
             self._keeper_warned = False
             return

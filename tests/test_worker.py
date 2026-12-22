@@ -627,6 +627,21 @@ class TestSessionKeeper:
 
 
 class TestKeeperAlert:
+    def _sessions(self, *, expires_in=timedelta(hours=3), state="active"):
+        now = datetime.now(timezone.utc)
+        return {
+            "required": ["deezer", "amazon"],
+            "results": [
+                {
+                    "name": name,
+                    "state": state,
+                    "expires_at": (now + expires_in).isoformat(),
+                    "refresh_after": (now + expires_in - timedelta(hours=2)).isoformat(),
+                }
+                for name in ("deezer", "amazon")
+            ],
+        }
+
     def test_one_failure_is_silent(self):
         assert keeper_alert({"consecutive_failures": 1}) is None
 
@@ -642,6 +657,26 @@ class TestKeeperAlert:
 
     def test_recovered_is_silent(self):
         assert keeper_alert({"consecutive_failures": 0}) is None
+
+    def test_healthy_sessions_suppress_partial_seed_alert(self):
+        status = {"consecutive_failures": 2, "providers": ["amazon"]}
+        assert keeper_alert(status, self._sessions()) is None
+
+    def test_near_expiry_still_alerts(self):
+        status = {"consecutive_failures": 2, "providers": ["amazon"]}
+        msg = keeper_alert(status, self._sessions(expires_in=timedelta(minutes=30)))
+        assert "Session keeper is failing" in msg
+
+    def test_expired_or_missing_session_alerts(self):
+        status = {"consecutive_failures": 2, "providers": ["amazon"]}
+        assert keeper_alert(status, self._sessions(state="expired")) is not None
+        assert keeper_alert(status, {"required": ["amazon"], "results": []}) is not None
+
+    def test_capped_session_alerts(self):
+        status = {"consecutive_failures": 2, "providers": ["amazon"]}
+        sessions = self._sessions()
+        sessions["results"][0]["refresh_after"] = sessions["results"][0]["expires_at"]
+        assert keeper_alert(status, sessions) is not None
 
 
 class TestSessionAlert:
