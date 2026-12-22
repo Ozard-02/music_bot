@@ -733,5 +733,7 @@ false "Session keeper is failing" alert.
       alerts while every required session is active with >1h left.
 - [x] Tests for benign vs risky partial seeds, stale-state reset, and bot
       alert suppression; full suite green (589 passed).
-- [ ] Tag/deploy v1.2.17, update cachyos keeper script, verify keeper state
-      resets to 0 and sessions stay active.
+- [x] Tag/deploy v1.2.17 (`5efc04b`); updated cachyos keeper script; manual
+      healthy run cleared stale `keeper_status.json` to 0; TrueNAS `musicbot`
+      RUNNING on `ghcr.io/ozard-02/music_loop:1.2.17`, `/api/health` ok with
+      build `5efc04b`, all four sessions active.
